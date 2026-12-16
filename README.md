@@ -3,6 +3,8 @@
 ## Telefone / naršyklėje
 `web/index.html` – ta pati logika JavaScript'u, vienas failas, mobiliam ekranui. Progresas saugomas naršyklėje (localStorage), offline progresas skaičiuojamas atidarius iš naujo.
 
+`web/particles.html` – mini žaidimas „Spaudyk!“: spausk ekraną ir žiūrėk dalelių efektus (fejerverkai, konfeti, žvaigždės, bangos, galaktika, širdelės), combo ir garsai.
+
 ## Paleidimas
 ```bash
 dotnet run --project src/IdleMMO.Cli                      # interaktyvus režimas (1 tick = 1 s)
