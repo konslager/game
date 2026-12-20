@@ -80,6 +80,8 @@ function view(route) {
     const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
       return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
     }
+    case 'inv':
+      return V.inventoryPage({ p, v: game.inventoryView(p), flash });
     case 'life':
       return V.lifePage({ p, options: game.lifeOptions(p), flash });
     case 'work':
@@ -159,6 +161,7 @@ function action(route, body) {
     case '/logout': userId = null; store.del(KEY_USER); return ['/', {}];
     case '/continue': userId = Number(body.id); store.set(KEY_USER, String(userId)); return ['/map', {}];
     case '/reset': return confirmReset();
+    case '/inv/do': return ['/inv', { m: game.inventoryPerform(userId, String(body.key ?? '')).msg }];
     case '/life/do': return ['/life', { m: game.lifePerform(userId, String(body.key ?? '')).msg }];
     case '/work/do': return ['/work', { m: game.workPerform(userId, String(body.key ?? '')).msg }];
     case '/g/found': return ['/g', { m: game.foundGang(userId, body.name).msg }];

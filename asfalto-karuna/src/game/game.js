@@ -12,7 +12,7 @@ import { HEISTS, getHeist, heistsAt } from '../data/heists.js';
 import { RIVAL_GANGS, TERRITORIES, getRivalGang, getTerritory, territoriesIn } from '../data/gangs.js';
 import { RECOVERY, WORKPLACES, CHARITY, SHADOW_LEVELS, getWorkplace } from '../data/life.js';
 import { NPCS, getNpc, npcAt, PERK_TRUST, TALK_TRUST_CAP, MAX_TRUST, LINE_ORDER } from '../data/npcs.js';
-import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
+import { GEAR, CONSUMABLES, UPGRADE, QUALITY, DROPS, getGear, getConsumable, itemBonus, sellPrice, scrapValue, qualityOf, invCapacity } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
 import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
 import { tx } from '../db.js';
@@ -90,8 +90,8 @@ export class Game {
     const weapon = gear.find((g) => g.equipped && g.def.slot === 'weapon');
     const armor = gear.find((g) => g.equipped && g.def.slot === 'armor');
     p.maxHp = R.maxHp(p.vit);
-    p.weaponBonus = weapon ? itemBonus(weapon.def, weapon.level) : 0;
-    p.armorBonus = armor ? itemBonus(armor.def, armor.level) : 0;
+    p.weaponBonus = weapon ? itemBonus(weapon.def, weapon.level, weapon.quality) : 0;
+    p.armorBonus = armor ? itemBonus(armor.def, armor.level, armor.quality) : 0;
     p.totalDef = p.def + p.armorBonus;
     p.weapon = weapon ?? null;
     p.armor = armor ?? null;
@@ -129,7 +129,7 @@ export class Game {
 
   gearOf(userId) {
     return this.db.prepare('SELECT * FROM inventory WHERE user_id = ? ORDER BY equipped DESC, id').all(userId)
-      .map((r) => ({ ...r, def: getGear(r.item_id) }));
+      .map((r) => ({ ...r, def: getGear(r.item_id), q: qualityOf(r.quality) }));
   }
   consumablesOf(userId) {
     return this.db.prepare('SELECT * FROM consumables WHERE user_id = ? AND qty > 0').all(userId)
@@ -460,7 +460,7 @@ export class Game {
       key: `buy:${g.id}`, group: g.slot === 'weapon' ? 'Ginklai' : 'Šarvai', label: g.name,
       sub: `${g.slot === 'weapon' ? `+${g.bonus} WeaponBonus` : `+${g.bonus} DEF`} · Tier ${g.tier}`,
       cost: { cash: price }, chance: 1,
-      disabled: g.tier > p.tier, reason: g.tier > p.tier ? `Reikia Tier ${g.tier}` : null,
+      disabled: g.tier > p.tier || this.invFull(p), reason: g.tier > p.tier ? `Reikia Tier ${g.tier}` : this.invFull(p) ? 'Inventorius pilnas – išardyk ar parduok ką nors' : null,
       run: (pl) => {
         this.db.prepare('INSERT INTO inventory (user_id, item_id) VALUES (?, ?)').run(pl.user_id, g.id);
         return { msg: `Nusipirkai: ${g.name}. Užsidėk per „Veikėjas“.` };
@@ -470,12 +470,12 @@ export class Game {
 
   opts_pawnshop(p, loc) {
     const buy = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g, loc));
-    const sell = this.gearOf(p.user_id).map((it) => ({
-      key: `sell:${it.id}`, group: 'Parduoti', label: `Parduoti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
-      sub: it.equipped ? 'Šiuo metu užsidėtas' : '', gain: `+$${sellPrice(it.def, it.level)}`, chance: 1,
+    const sell = this.gearOf(p.user_id).filter((it) => !it.locked).map((it) => ({
+      key: `sell:${it.id}`, group: 'Parduoti', label: `Parduoti ${this.itemName(it)}`,
+      sub: it.equipped ? 'Šiuo metu užsidėtas' : '', gain: `+$${sellPrice(it.def, it.level, it.quality)}`, chance: 1,
       run: (pl) => {
         this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
-        this.earn(pl, sellPrice(it.def, it.level));
+        this.earn(pl, sellPrice(it.def, it.level, it.quality));
         return { msg: `Pardavei ${it.def.name}.` };
       },
     }));
@@ -492,16 +492,7 @@ export class Game {
       },
     }));
     const gear = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g, loc));
-    const dismantle = this.gearOf(p.user_id).filter((it) => !it.equipped).map((it) => ({
-      key: `scrap:${it.id}`, group: 'Išardyti į Scrap', label: `Išardyti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
-      gain: `+${scrapValue(it.def, it.level)} Scrap`, chance: 1,
-      run: (pl) => {
-        this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
-        pl.scrap += scrapValue(it.def, it.level);
-        this.bumpMission(pl, 'scrap', scrapValue(it.def, it.level));
-        return { msg: `Išardei ${it.def.name}.` };
-      },
-    }));
+    const dismantle = this.gearOf(p.user_id).filter((it) => !it.equipped && !it.locked).map((it) => this.dismantleOption(it, 'Išardyti į Scrap'));
     return [...cons, ...gear, ...dismantle];
   }
 
@@ -533,16 +524,7 @@ export class Game {
   }
 
   opts_modShop(p) {
-    return this.gearOf(p.user_id).map((it) => {
-      const max = it.level >= UPGRADE.maxLevel;
-      const scrap = UPGRADE.scrapCost(it.def.tier, it.level);
-      return {
-        key: `up:${it.id}`, group: 'Tobulinimas', label: `${it.def.name} +${it.level} → +${it.level + 1}`,
-        sub: `${it.def.slot === 'weapon' ? 'WeaponBonus' : 'DEF'} ${itemBonus(it.def, it.level)} → ${itemBonus(it.def, it.level + 1)}${it.equipped ? ' · užsidėtas' : ''}`,
-        cost: { scrap }, chance: 1, disabled: max, reason: max ? 'Maksimalus lygis' : null,
-        run: () => { this.db.prepare('UPDATE inventory SET level = level + 1 WHERE id = ?').run(it.id); return { msg: `${it.def.name} patobulintas iki +${it.level + 1}.` }; },
-      };
-    });
+    return this.gearOf(p.user_id).map((it) => this.upgradeOption(it, UPGRADE.maxLevel, 'Tobulinimas'));
   }
 
   ownArenaPending(p) {
@@ -730,6 +712,8 @@ export class Game {
       }
       this.bumpMission(p, 'win_fight', 1);
       this.bumpMission(p, `beat:${enemy.id}`, 1);
+      const drop = this.rollDrop(p, enemy.tier ?? p.tier, enemy.boss ? 'boss' : mode === 'territory' ? 'territory' : 'fight');
+      if (drop) lines.push(drop);
     } else if (battle.status === 'lost') {
       p.losses += 1;
       const loss = Math.floor(p.cash * R.LOSS_CASH_PENALTY);
@@ -942,6 +926,8 @@ export class Game {
     st.cooldown_until = this.now() + h.cooldownH * 3_600_000;
     this.saveHeistState(st);
     this.bumpMission(p, 'heist', 1);
+    const loot = this.rollDrop(p, h.tier, 'heist');
+    if (loot) this.event(p.user_id, `${h.name}: ${loot}`);
     const scandal = this.crimeAct(p, R.SHADOW.gain.heistDone);
     if (scandal) this.event(p.user_id, scandal.replace(/^ · /, ''));
     const msg = `💰 APIPLĖŠIMAS PAVYKO! +$${cash}, +${h.reward.rep} Rep, +${xp} XP${ups ? ` · ⬆ LYGIS ${p.level}!` : ''}`;
@@ -977,6 +963,109 @@ export class Game {
     if (battle.meta.alarm) { this.changeHeat(p, R.HEIST.alarmHeat); pre = `atsikovojai (Heat +${R.HEIST.alarmHeat}%) · `; }
     return pre + this.heistAdvance(p, h, st);
   }
+
+  // ════════════════ Inventorius ════════════════
+  itemName(it) {
+    return `${it.def.name}${it.level ? ` +${it.level}` : ''}${it.quality ? ` ${qualityOf(it.quality).mark}` : ''}`;
+  }
+  invCount(userId) { return this.db.prepare('SELECT COUNT(*) AS n FROM inventory WHERE user_id = ?').get(userId).n; }
+  invFull(p) { return this.invCount(p.user_id) >= invCapacity(p.tier); }
+
+  /** Pridėti daiktą (iš kovos/apiplėšimo). Grąžina pranešimą arba null, jei nebuvo vietos. */
+  addItem(p, gearId, quality = 0) {
+    const g = getGear(gearId);
+    if (this.invFull(p)) return `🎒 iškrito ${g.name}, bet inventorius pilnas – palikai`;
+    this.db.prepare('INSERT INTO inventory (user_id, item_id, quality) VALUES (?,?,?)').run(p.user_id, gearId, quality);
+    return `🎁 Radai: ${g.name}${quality ? ` (${qualityOf(quality).name} ${qualityOf(quality).mark})` : ''}`;
+  }
+
+  rollDrop(p, tier, source) {
+    const chance = DROPS.chance[source] ?? 0;
+    if (!chance || this.rng() >= chance) return null;
+    const pool = GEAR.filter((g) => g.tier === tier);
+    const g = pool[Math.floor(this.rng() * pool.length)] ?? pool[0];
+    let r = this.rng(), q = 0;
+    for (let i = 0; i < DROPS.quality.length; i++) { if (r < DROPS.quality[i]) { q = i; break; } r -= DROPS.quality[i]; q = i; }
+    if (source === 'boss') q = Math.max(q, DROPS.bossMinQuality);
+    return this.addItem(p, g.id, q);
+  }
+
+  upgradeOption(it, cap, group) {
+    const lvl = it.level;
+    const chance = UPGRADE.chance(lvl);
+    const stat = it.def.slot === 'weapon' ? 'WeaponBonus' : 'DEF';
+    const risk = chance >= 1 ? '' : lvl >= UPGRADE.downgradeFrom ? ` · nepavykus: medžiagos prarandamos ir lygis -1` : ' · nepavykus: medžiagos prarandamos';
+    const o = {
+      key: `up:${it.id}`, group, label: `🔧 ${this.itemName(it)} → +${lvl + 1}`,
+      sub: `${stat} ${itemBonus(it.def, lvl, it.quality)} → ${itemBonus(it.def, lvl + 1, it.quality)}${it.equipped ? ' · užsidėtas' : ''}${risk}`,
+      cost: { scrap: UPGRADE.scrapCost(it.def.tier, lvl), cash: UPGRADE.cashCost(it.def.tier, lvl) }, chance,
+      gain: `${stat} +${itemBonus(it.def, lvl + 1, it.quality) - itemBonus(it.def, lvl, it.quality)}`,
+      run: () => {
+        if (chance >= 1 || this.rng() < chance) {
+          this.db.prepare('UPDATE inventory SET level = level + 1 WHERE id = ?').run(it.id);
+          return { msg: `✔ ${it.def.name} patobulintas iki +${lvl + 1}.` };
+        }
+        if (lvl >= UPGRADE.downgradeFrom) {
+          this.db.prepare('UPDATE inventory SET level = level - 1 WHERE id = ?').run(it.id);
+          return { msg: `✘ Nepavyko! ${it.def.name} sugadintas: +${lvl} → +${lvl - 1}.` };
+        }
+        return { msg: `✘ Nepavyko – medžiagos sugadintos, ${it.def.name} liko +${lvl}.` };
+      },
+    };
+    if (lvl >= UPGRADE.maxLevel) { o.disabled = true; o.reason = 'Maksimalus lygis'; }
+    else if (lvl >= cap) { o.disabled = true; o.reason = 'Toliau gerinti moka tik profesionalios dirbtuvės'; }
+    return o;
+  }
+
+  dismantleOption(it, group) {
+    const scrap = scrapValue(it.def, it.level, it.quality);
+    return {
+      key: `scrap:${it.id}`, group, label: `♻ Išardyti ${this.itemName(it)}`, gain: `+${scrap} Scrap`,
+      run: (pl) => {
+        this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
+        pl.scrap += scrap;
+        this.bumpMission(pl, 'scrap', scrap);
+        return { msg: `Išardei ${it.def.name}: +${scrap} Scrap.` };
+      },
+    };
+  }
+
+  /** Inventoriaus veiksmai: užsidėti, gerinti (darbastalis iki +5), išardyti, užrakinti, išardyti visą šlamštą. */
+  inventoryOptions(p) {
+    const items = this.gearOf(p.user_id);
+    const opts = [];
+    for (const it of items) {
+      opts.push({ key: `equip:${it.id}`, group: 'Daiktai', label: it.equipped ? 'Nusiimti' : 'Užsidėti', item: it.id,
+        run: (pl) => {
+          const slot = it.def.slot;
+          for (const other of this.gearOf(pl.user_id)) if (other.def.slot === slot) this.db.prepare('UPDATE inventory SET equipped = 0 WHERE id = ?').run(other.id);
+          this.db.prepare('UPDATE inventory SET equipped = ? WHERE id = ?').run(it.equipped ? 0 : 1, it.id);
+          return { msg: `${it.equipped ? 'Nusiėmei' : 'Užsidėjai'}: ${it.def.name}.` };
+        } });
+      opts.push({ ...this.upgradeOption(it, UPGRADE.benchMax, 'Daiktai'), item: it.id });
+      const d = { ...this.dismantleOption(it, 'Daiktai'), item: it.id };
+      if (it.equipped) { d.disabled = true; d.reason = 'Pirma nusiimk'; } else if (it.locked) { d.disabled = true; d.reason = 'Užrakintas'; }
+      opts.push(d);
+      opts.push({ key: `lock:${it.id}`, group: 'Daiktai', label: it.locked ? '🔓' : '🔒', item: it.id,
+        run: () => { this.db.prepare('UPDATE inventory SET locked = ? WHERE id = ?').run(it.locked ? 0 : 1, it.id); return { msg: `${it.def.name}: ${it.locked ? 'atrakintas' : 'užrakintas'}.` }; } });
+    }
+    const junk = items.filter((it) => !it.equipped && !it.locked && !it.quality);
+    const junkScrap = junk.reduce((a, it) => a + scrapValue(it.def, it.level, it.quality), 0);
+    opts.push({ key: 'junk', group: 'Visi', label: `♻ Išardyti visą šlamštą (${junk.length})`, sub: 'Neužsidėti, neužrakinti, įprastos kokybės daiktai.',
+      gain: `+${junkScrap} Scrap`, disabled: !junk.length, reason: junk.length ? null : 'Šlamšto nėra',
+      run: (pl) => {
+        for (const it of junk) this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
+        pl.scrap += junkScrap;
+        this.bumpMission(pl, 'scrap', junkScrap);
+        return { msg: `Išardei ${junk.length} daiktų: +${junkScrap} Scrap.` };
+      } });
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })));
+  }
+
+  inventoryView(p) {
+    return { items: this.gearOf(p.user_id), options: this.inventoryOptions(p), cap: invCapacity(p.tier), consumables: this.consumablesOf(p.user_id) };
+  }
+  inventoryPerform(userId, key) { return this.performBuilt(userId, (p) => this.inventoryOptions(p), key); }
 
   // ════════════════ Vardas, Šešėlis, kasdienybė ════════════════
   /** Heat už nusikaltimą, sumažintas viešo įvaizdžio priedangos. */

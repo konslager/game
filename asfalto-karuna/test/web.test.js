@@ -124,3 +124,10 @@ test('kasdienybė ir darbo vietos: puslapiai, nuorodos žemėlapyje', async () =
   assert.doesNotMatch(work, /Uosto krovos|Restoranas|Miesto taryba/);
   assert.match(await (await get('/char')).text(), /Šešėlis/);
 });
+
+test('inventorius: puslapis atsidaro, Veikėjas rodo nuorodą', async () => {
+  assert.match(await (await get('/char')).text(), /href="\/inv"/);
+  const html = await (await get('/inv')).text();
+  assert.match(html, /Inventorius/);
+  assert.match(html, /Vietos: <b>\d+\/12<\/b>/);
+});

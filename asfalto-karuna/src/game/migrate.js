@@ -13,7 +13,16 @@ const PLAYER_COLUMNS = {
   exposed_until: 'INTEGER NOT NULL DEFAULT 0', // skandalas: iki kada
 };
 
+const INVENTORY_COLUMNS = {
+  quality: 'INTEGER NOT NULL DEFAULT 0',       // 0 įprasta … 3 legendinė
+  locked: 'INTEGER NOT NULL DEFAULT 0',        // apsauga nuo atsitiktinio išardymo/pardavimo
+};
+
 export function migrate(db) {
+  const inv = new Set(db.prepare('PRAGMA table_info(inventory)').all().map((c) => c.name));
+  for (const [col, def] of Object.entries(INVENTORY_COLUMNS)) {
+    if (!inv.has(col)) db.exec(`ALTER TABLE inventory ADD COLUMN ${col} ${def}`);
+  }
   const have = new Set(db.prepare('PRAGMA table_info(players)').all().map((c) => c.name));
   for (const [col, def] of Object.entries(PLAYER_COLUMNS)) {
     if (!have.has(col)) db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);

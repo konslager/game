@@ -3,6 +3,7 @@ import { breadcrumb, getDistrict, getLocation } from '../data/locations.js';
 import { describeEffects } from '../engine/effects.js';
 import { getAvailableActions } from '../engine/combat.js';
 import { HEAT_LEVELS, TRAIN_STATS } from '../game/economy.js';
+import { itemBonus, sellPrice, scrapValue, qualityOf, UPGRADE } from '../data/items.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -154,6 +155,44 @@ export function hubListPage({ p, title, active, sections, flash, intro = '' }) {
       ${s.lock ? `<div class="lock">🔒 ${esc(s.lock)}</div>` : s.opts.map((o) => optionCard(o, s.loc.id, `/${active}`)).join('')}
       ${s.more ? `<a href="/l/${s.loc.id}" class="mute">Daugiau →</a>` : ''}</div>`).join('')}`;
   return layout({ title, body, p, active, crumbs: [{ label: 'Miestas', href: '/map' }, { label: title, href: `/${active}` }], flash });
+}
+
+// ── Inventorius ──
+function miniBtn(o, label) {
+  return `<form method="post" action="/inv/do" style="display:inline"><input type="hidden" name="key" value="${esc(o.key)}">
+    <button class="${o.key.startsWith('equip') || o.key.startsWith('lock') ? 'ghost' : ''}" ${o.disabled ? 'disabled' : ''} title="${esc(o.reason ?? '')}">${label}</button></form>`;
+}
+
+export function inventoryPage({ p, v, flash }) {
+  const byItem = new Map();
+  for (const o of v.options) if (o.item) { if (!byItem.has(o.item)) byItem.set(o.item, {}); byItem.get(o.item)[o.key.split(':')[0]] = o; }
+  const junk = v.options.find((o) => o.key === 'junk');
+  const card = (it) => {
+    const o = byItem.get(it.id) ?? {};
+    const q = qualityOf(it.quality);
+    const stat = it.def.slot === 'weapon' ? 'WeaponBonus' : 'DEF';
+    const up = o.up;
+    return `<div class="opt" style="${it.equipped ? 'border-color:var(--acc)' : ''}">
+      <div class="hd"><span><b style="color:${q.color}">${esc(it.def.name)}${it.level ? ` +${it.level}` : ''} ${q.mark}</b>${it.locked ? ' 🔒' : ''}${it.equipped ? ' <span class="chip gain">užsidėta</span>' : ''}
+        <div class="mute">${it.def.slot === 'weapon' ? '🗡 ginklas' : '🛡 šarvai'} · ${stat} <b>${itemBonus(it.def, it.level, it.quality)}</b> · kokybė: ${q.name} · Tier ${it.def.tier}</div>
+        <div class="mute" style="font-size:11px">parduoti $${sellPrice(it.def, it.level, it.quality)} (Lombarde) · išardyti → ${scrapValue(it.def, it.level, it.quality)} Scrap</div></span></div>
+      ${up ? `<div class="chips">${up.cost.scrap ? `<span class="chip scrap">⚙ ${up.cost.scrap}</span>` : ''}${up.cost.cash ? `<span class="chip cash">$ ${up.cost.cash}</span>` : ''}
+        ${up.disabled && up.reason ? `<span class="reason">${esc(up.reason)}</span>` : `<span class="chip ${up.chance >= 0.7 ? 'ch-hi' : up.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">sėkmė ${Math.round(up.chance * 100)}%</span><span class="chip gain">→ ${esc(up.gain)}</span>`}</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        ${o.equip ? miniBtn(o.equip, o.equip.label) : ''}${up ? miniBtn(up, `🔧 +${it.level + 1}`) : ''}${o.scrap ? miniBtn(o.scrap, '♻ Išardyti') : ''}${o.lock ? miniBtn(o.lock, o.lock.label) : ''}
+      </div></div>`;
+  };
+  const equipped = v.items.filter((it) => it.equipped);
+  const bag = v.items.filter((it) => !it.equipped);
+  const body = `<h1>🎒 Inventorius</h1>
+    <div class="card grid2"><div>Vietos: <b>${v.items.length}/${v.cap}</b></div><div>⚙ Scrap: <b>${p.scrap}</b></div>
+      <div>🗡 WeaponBonus: <b>${p.weaponBonus}</b></div><div>🛡 DEF viso: <b>${p.totalDef}</b></div></div>
+    <div class="mute">Darbastalis: +1…+${UPGRADE.benchMax} (nuo +4 gali nepavykti). Aukščiau – tik profesionalios dirbtuvės, nuo +5 nesėkmė numuša lygį. Daiktai iškrenta iš kovų, bosų ir apiplėšimų – kuo retesnė kokybė (✦), tuo stipresnis.</div>
+    <h2>Užsidėta</h2>${equipped.map(card).join('') || '<div class="card mute">Nieko neužsidėjęs.</div>'}
+    <h2>Krepšys</h2>${bag.map(card).join('') || '<div class="card mute">Tuščia. Pirk Lombarde arba laimėk kovose.</div>'}
+    ${junk ? `<div class="opt"><div class="hd"><span><b>${esc(junk.label)}</b><div class="mute">${esc(junk.sub)} → ${esc(junk.gain)}</div></span>${miniBtn(junk, 'Išardyti')}</div></div>` : ''}
+    <h2>Consumable</h2><div class="card">${v.consumables.map((c) => `${esc(c.def.name)} ×${c.qty} <span class="mute">(${esc(c.def.desc)})</span>`).join('<br>') || '<span class="mute">Nėra – Juodoji rinka</span>'}</div>`;
+  return layout({ title: 'Inventorius', body, p, active: 'char', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Veikėjas', href: '/char' }, { label: 'Inventorius', href: '/inv' }], flash });
 }
 
 // ── Kasdienybė ir darbas ──
@@ -353,9 +392,9 @@ export function charPage({ p, gear, consumables, flash }) {
       <div>MaxHP: <b>${p.maxHp}</b></div><div>WeaponBonus: <b>${p.weaponBonus}</b></div>
       <div>DEF viso: <b>${p.totalDef}</b></div><div>Kritas: <b>${Math.round(Math.min(0.4, 0.05 + 0.01 * p.agi) * 100)}%</b></div>
       <div>Scrap: <b>${p.scrap}</b></div><div>Bankas: <b>$${p.bank}</b></div></div>
-    <h2>Įranga</h2>${gear.length ? gear.map((g) => `<div class="opt"><form method="post" action="/char/equip"><div class="hd">
-      <span><b>${esc(g.def.name)}${g.level ? ` +${g.level}` : ''}</b><div class="mute">${g.def.slot === 'weapon' ? 'ginklas' : 'šarvai'} · Tier ${g.def.tier}</div></span>
-      <button name="id" value="${g.id}" class="${g.equipped ? 'ghost' : ''}">${g.equipped ? 'Nusiimti' : 'Užsidėti'}</button></div></form></div>`).join('') : '<div class="card mute">Tuščios kišenės. Užsuk į Lombardą.</div>'}
+    <h2>Įranga</h2><div class="card">${['weapon', 'armor'].map((slot) => { const g = gear.find((x) => x.equipped && x.def.slot === slot);
+      return `<div>${slot === 'weapon' ? '🗡' : '🛡'} ${g ? `<b style="color:${qualityOf(g.quality).color}">${esc(g.def.name)}${g.level ? ` +${g.level}` : ''} ${qualityOf(g.quality).mark}</b>` : '<span class="mute">nieko</span>'}</div>`; }).join('')}
+      <a class="loc" href="/inv" style="margin-top:6px"><span>🎒 Inventorius (${gear.length}) – gerinti, išardyti</span><span>›</span></a></div>
     <h2>Consumable</h2><div class="card">${consumables.map((c) => `${esc(c.def.name)} ×${c.qty}`).join(' · ') || '<span class="mute">Nėra (Juodoji rinka)</span>'}</div>
     <h2>Heat taisyklės</h2><div class="card">${HEAT_LEVELS.map((l) => `<div class="heat-${l.id}" style="${l.id === p.heatLevel.id ? 'font-weight:700' : ''}">${l.min}–${l.max}% ${esc(l.name)}: <span class="mute">${esc(l.rules.join(', ') || 'normalu')}</span></div>`).join('')}</div>
     <h2>Nustatymai</h2><div class="card" style="display:flex;gap:6px">

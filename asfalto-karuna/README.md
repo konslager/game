@@ -62,7 +62,7 @@ asfalto-karuna/
 | `users` | vardas, scrypt hash + salt |
 | `sessions` | sesijos token → user, galiojimas |
 | `players` | HP, STR/DEF/AGI/VIT, $, bankas, Rep, Heat, AP, Scrap, įveikti bosai (JSON), nuosavybės (baras, arena), Velvet serijos etapas, karūna, W/L, debug, tingaus regen laikai |
-| `inventory` | įranga: `item_id`, modų `level`, `equipped` |
+| `inventory` | įranga: `item_id`, `level` (+0…+10), `quality` (0–3), `equipped`, `locked` |
 | `consumables` | kovos daiktų kiekiai |
 | `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
@@ -115,6 +115,15 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
 
 **Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
+
+## Inventorius ir daiktų gerinimas (`src/data/items.js`, `/inv`)
+
+Veikėjas → 🎒 Inventorius. Talpa `8 + 4·Tier` (T1 – 12).
+
+- **Kokybė**: įprasta / gera ✦ / reta ✦✦ / legendinė ✦✦✦ (bonusas ×1 / ×1.05 / ×1.12 / ×1.2). Parduotuvėse – tik įprasta.
+- **Iškritimas**: kova 12%, teritorijos užėmimas 30%, apiplėšimas 60%, bosas 100% (bent gera). Kokybė: 60 / 28 / 10 / 2%. Pilnas inventorius – daiktas paliekamas.
+- **Gerinimas** (Scrap `5·Tier·(lvl+1)` + $ `20·Tier·(lvl+1)`): +1…+5 – darbastalis inventoriuje bet kur, +6…+10 – tik Modų dirbtuvėse. Sėkmė 100/100/100/85/70/65/55/45/35/25%. Nepavykus medžiagos prarandamos, nuo +5 dar ir lygis -1. Prieaugis: +25% bonuso iki +5, po to +10%.
+- **Išardymas** bet kur (ne užsidėto, ne užrakinto): `Tier·4 + 40% gerinimams išleisto Scrap + kokybė·Tier·3`. „Išardyti visą šlamštą“ – visi įprastos kokybės nenaudojami daiktai vienu mygtuku. 🔒 užraktas saugo nuo išardymo ir pardavimo.
 
 ## Kasdienybė, darbo vietos, Vardas ir Šešėlis (`src/data/life.js`)
 
@@ -252,6 +261,7 @@ Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai 
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `inventory.test.js` – kokybė/lygiai, užsidėjimas, darbastalis ir dirbtuvės, nesėkmės ir lygio kritimas, išardymas, užraktas, šlamštas, talpa, iškritimas.
 - `life.test.js` – maistas/gėrimai ir limitai, miegas su blokavimu, darbo karjera, Vardo reikalavimai, šešėlio kaupimas ir blėsimas, priedanga, skandalas, labdara.
 - `gangs.test.js` – įkūrimas, verbavimas, galios riba, nuslopinimas, užėmimas/pralaimėjimas, duoklė ir išlaikymas, kontratakos, įtvirtinimai, rajono kontrolė.
 - `npcs.test.js` – duomenys, matomumas, replikos pagal būseną, pokalbio limitai, užduočių eiga, „atnešk“, perk'ai.

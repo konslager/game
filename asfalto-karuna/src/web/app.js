@@ -125,6 +125,11 @@ export function createApp(game) {
     back(res, r.redirect ?? `/n/${req.params.id}`, { m: r.msg });
   }));
 
+  app.get('/inv', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.inventoryPage({ p, v: game.inventoryView(p), flash: req.flash }));
+  });
+  app.post('/inv/do', auth, act((req, res) => back(res, '/inv', { m: game.inventoryPerform(req.user.id, String(req.body.key ?? '')).msg })));
   app.get('/life', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
     res.send(V.lifePage({ p, options: game.lifeOptions(p), flash: req.flash }));
