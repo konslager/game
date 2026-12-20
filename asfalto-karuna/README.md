@@ -1,0 +1,173 @@
+# 👑 Asfalto Karūna
+
+WAP stiliaus naršyklinis turn-based kovų RPG. Kyli nuo kiemo narvo iki Sindikato bokšto.
+**Node.js 22 + Express + įmontuotas SQLite (`node:sqlite`)**, serverio pusėje generuojamas HTML
+(be kliento JS, be build žingsnio): greita, veikia telefone ir desktope.
+
+```bash
+cd asfalto-karuna
+npm install
+npm start            # http://localhost:3000  (DB failas: asfalto.db)
+npm test             # 56 unit / simuliacijos / HTTP testai
+npm run sim          # balanso lentelė: AI vs atsitiktinis priešas, kiekvienam priešui
+npm run tune         # balanso derintuvas (siūlo priešų status pagal tikslinį win %)
+```
+Kintamieji: `PORT`, `DB_FILE`. Reikia Node ≥ 22.5.
+
+## Folderių struktūra
+
+```
+asfalto-karuna/
+├─ db/schema.sql              SQLite schema (žaidėjų būsena)
+├─ public/style.css           tamsus WAP kortelių dizainas, mobile-first
+├─ scripts/
+│  ├─ simulate.js             balanso simuliacija (npm run sim)
+│  └─ tune.js                 priešų statų derintuvas (npm run tune)
+├─ src/
+│  ├─ server.js               paleidimas
+│  ├─ db.js, auth.js          SQLite + scrypt slaptažodžiai, sesijos (HttpOnly cookie)
+│  ├─ engine/                 ← grynas kovos variklis (be DB / UI)
+│  │  ├─ rules.js             visos kovos konstantos (formulės, kainos)
+│  │  ├─ effects.js           bendra Effect/Buff/Debuff hook sistema
+│  │  ├─ builtinEffects.js    Skydas, Kontrataka, Gydymo nuovargis, Kraujavimas, bruožai...
+│  │  ├─ actions.js           Attack / Shield / Heal (registruojami duomenys + resolve)
+│  │  ├─ formulas.js          žala, gydymas, ištvermė (naudoja ir variklis, ir AI)
+│  │  ├─ combat.js            createBattle / resolveTurn / useConsumable
+│  │  ├─ ai.js                EnemyAISystem (vienas visiems priešams)
+│  │  ├─ policies.js          žaidėjo strategijos simuliacijoms ir UI tikimybėms
+│  │  └─ rng.js               deterministinis RNG (serializuojamas)
+│  ├─ data/                   ← statinis turinys (versijuojamas su kodu)
+│  │  ├─ locations.js         Miestas → 4 rajonai → 16 vietovių, breadcrumb
+│  │  ├─ enemies.js           15 priešų + 4 pasalos (po 3–4 kiekvienam Tier)
+│  │  ├─ activities.js        sukimai, kontraktai, įtakos veiklos
+│  │  ├─ items.js             įranga, consumable, modų kainos
+│  │  └─ missions.js          dienos misijų šablonai
+│  ├─ game/
+│  │  ├─ economy.js           Heat lygiai, kainos, rangai, AP/Heat/HP laikas
+│  │  └─ game.js              servisas: vietovių mygtukai, kovų pabaiga, misijos
+│  └─ web/
+│     ├─ app.js               Express maršrutai
+│     └─ views.js             HTML šablonai
+└─ test/                      node:test
+```
+
+## DB schema (`db/schema.sql`)
+
+| Lentelė | Paskirtis |
+|---|---|
+| `users` | vardas, scrypt hash + salt |
+| `sessions` | sesijos token → user, galiojimas |
+| `players` | HP, STR/DEF/AGI/VIT, $, bankas, Rep, Heat, AP, Scrap, įveikti bosai (JSON), nuosavybės (baras, arena), Velvet serijos etapas, karūna, W/L, debug, tingaus regen laikai |
+| `inventory` | įranga: `item_id`, modų `level`, `equipped` |
+| `consumables` | kovos daiktų kiekiai |
+| `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
+| `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
+| `events` | naujienų srautas žemėlapyje |
+
+Statinis turinys (`src/data`) DB nelaikomas – keičiamas kartu su kodu ir validuojamas testais.
+
+## Navigacija ir vietovės
+
+- **Status bar** (visada viršuje): ❤ HP, ⚡ AP, $, ★ Rep, 🔥 Heat %, rangas.
+- **5 mygtukų meniu** (apačioje): Žemėlapis · Kovos · Sukimai · Veikėjas · Misijos/Top.
+- **Breadcrumb + „← Atgal“** kiekviename ekrane: `Miestas › 1. Skersgatviai › Kiemų narvas › Kova`.
+- Užrakinti rajonai ir vietovės matomi su sąlyga („Reikia 300 Rep (turi 120) ir įveikti bosą „Geležinis““).
+  Legalios vietovės užsidaro esant Heat ≥ 70%.
+
+| Tier | Rajonas | Atrakinimas | Vietovės |
+|---|---|---|---|
+| 1 | Skersgatviai | – | 🥊 Kiemų narvas (kovos 2 AP, bosas **Geležinis**) · 💍 Lombardas (įranga, pardavimas; legali) · 💉 Nelegali klinika (+40 HP / pilnas) · 🚬 Kioskų taškas (2 sukimai) |
+| 2 | Dokai ir Sandėliai | 300 Rep + Geležinis | 🎲 Klubas „Rūdys“ (statymai, bosas **Kapitonas**) · 🔧 Chop-Shop ($ + Scrap) · 🕶 Juodoji rinka (consumable, įranga, išardymas į Scrap) · 🏋 Bokso salė (STR/DEF/AGI/VIT už AP + $) |
+| 3 | Naktinis Centras | 900 Rep + Kapitonas | 🍸 VIP Ringas „Velvet“ (3 kovų serija, tarp kovų +30% HP; bosas **Šešėlis**) · 🥃 Klubo baras ($2500 nuosavybė → Heat -25%) · ⚙ Modų dirbtuvės (įranga +lvl už Scrap) · 📋 Apsaugos biuras (legalūs kontraktai, Heat ↓; legali) |
+| 4 | Sindikato Bokštas | 2000 Rep + Šešėlis | 👑 Čempionų Arena (galutinis bosas **Asfalto Karalius** → Karūna) · 🏛 Tarybos kambarys (kyšis: Heat → 0; įtakos veiklos) · 🏟 Nuosava Arena ($250/val. × lygis, kaupiasi iki 24 val.) · 🏦 Šešėlinis Bankas (5% mokestis, saugo nuo reidų) |
+
+Kiekvienos vietovės veiksmai yra **„options“** (`Game.options()`): mygtukas su kaina (⚡AP / $ / ⚙Scrap / 🔥Heat pokytis),
+sėkmės arba laimėjimo tikimybe ir atlygiu. Tas pats sąrašas naudojamas validacijai, tad UI ir logika nesiskiria.
+Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais statais.
+
+## Heat
+
+| Heat | Poveikis |
+|---|---|
+| 0–39% | normalu |
+| 40–69% | -10% sukimų sėkmė, +25% gydymo kaina |
+| 70–99% | + legalios vietovės (Lombardas, Apsaugos biuras) uždarytos, 20% pasala po sukimo (priverstinė kova) |
+| 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
+
+Heat savaime krenta 1% / 3 min. AP +1 / 3 min (maks. 20). HP +1% / 2 min ne kovoje.
+
+## Kovos formulės (`src/engine/rules.js`)
+
+- **Žala** = `max(1, (STR × ActionMultiplier + WeaponBonus) − DEF × 0.6) × CritMultiplier`
+  - ActionMultiplier = 1.0 × ritinys 0.9–1.1; kritas `5% + 1%·AGI` (maks. 40%), ×1.6.
+  - Šarvų bonusas pridedamas prie DEF.
+- **Shield**: -65% gaunamos žalos. Jei priešas puolė į skydą – +8 ištvermės ir **Kontrataka** (kitas smūgis +25%).
+  Kiekvienas Shield iš eilės -20 p.p. (min 25%), kad nebūtų begalinio „turtle“.
+- **Heal**: 25% MaxHP; **Gydymo nuovargis** – antras iš eilės ×0.5, trečias ×0.25.
+- **Ištvermė**: 100, +10/ėj.; Attack 10, Shield 5, Heal 25.
+- **Iniciatyva**: abu renkasi vienu metu; fazės `guard → attack → recover`; atakos fazėje didesnis AGI smogia pirmas, parkritęs nebesmogia.
+- **Anti-stall**: nuo 12 ėjimo „Minios įniršis“ (+10% žalos/ėj., gydymas silpsta); maks. 30 ėjimų.
+
+## Effect / Buff / Debuff sistema
+
+Variklis nežino jokio konkretaus efekto – tik kviečia hook'us:
+`onApply, onTurnStart, modifyOutgoingDamage, modifyIncomingDamage, modifyCritChance, modifyHeal,
+modifyStaminaCost, modifyStaminaRegen, onDealDamage, onDamageTaken, onActionUsed, onTurnEnd, onExpire`.
+
+```js
+registerEffect({
+  id: 'poison', name: 'Nuodai', kind: 'debuff', stacking: 'stack', maxStacks: 3, defaultTurns: 3,
+  describe: (e) => `-${3 * e.stacks} HP/ėj.`,
+  hooks: { onTurnStart: ({ fighter, effect }) => { fighter.hp -= 3 * effect.stacks; } },
+});
+```
+Efektai gali būti laikini (`turns`), nuolatiniai bruožai (`turns: null`), sukrauti (`stack`) arba atnaujinami (`refresh`).
+Consumable (`items.js`) aprašomi bendromis operacijomis `{op:'effect'|'heal'|'stamina'|'cleanse'}`.
+Nauji veiksmai – `registerAction({ id, phase, cost, resolve })`.
+
+## EnemyAISystem (`src/engine/ai.js`)
+
+Viena klasė visiems priešams (ir net žaidėjo pusei simuliacijose). Elgesį lemia tik profilis
+`{ aggression, caution, healPriority, randomness, memory }` ir kovos būsena.
+
+1. **Stebėjimas**: savo/priešininko HP %, ištvermė, efektai (kontrataka, gydymo nuovargis), įvertinta abiejų žala (ta pati formulė kaip variklio), iniciatyva, Heat.
+2. **Žaidėjo prognozė**: paskutinių `memory` ėjimų dažnis (naujesni sveria daugiau) + serijos (kartoja tą patį → tikimybė auga), su pasitikėjimu pagal istorijos ilgį.
+3. **Balai**: kiekvienam veiksmui – tikėtina HP apykaita prieš prognozuojamą žaidėjo veiksmą
+   (padaryta žala × aggression, gauta žala × caution, atgautas HP × healPriority; svoriai auga mažėjant HP),
+   „gali pribaigti“ / „rizika parkristi“, plius taktiniai termai (žaidėjo puolimo serija, užsidaręs žaidėjas, ištvermės rezervas, laikrodis, Heat).
+4. **Triukšmas**: `± randomness` prie kiekvieno balo → laimi didžiausias.
+5. **Paaiškinimas**: 1–2 stipriausi teigiami termai rodomi kovos loge („↳ AI: žaidėjas puola 3x iš eilės, numatoma gaunama žala“).
+   **Veikėjas → AI debug** rodo visų veiksmų balus, prognozę ir visus termus.
+
+### Simuliacijos rezultatai (`npm run sim -- 300`)
+
+Žaidėjo pergalių % su tipiniu to Tier build'u. **AI-win** – prieš EnemyAISystem, **Rnd-win** – prieš tą patį priešą su atsitiktiniu sprendėju,
+**Naive** – žaidėjas, kuris beveik visada puola.
+
+```
+Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai  Naive
+  Kiemo Šunėkas               1  T1 build        100%    100%     0%    9.5    100%
+  Laiptinės Petras            1  T1 build         74%     99%     0%   19.1      0%
+  Turgaus Vytas               1  T1 build         67%     94%     0%   21.0      0%
+☠ Geležinis                   1  T1 boss build    39%     94%     0%   21.3      0%
+  Doko Krovikas               2  T2 build         92%     95%     0%   16.1     68%
+  Rūdžių Lapė                 2  T2 build         75%    100%     0%   17.3     45%
+  Konteinerių Brolis          2  T2 build         66%     96%     7%   20.6      0%
+☠ Kapitonas                   2  T2 build         56%     98%     0%   21.9      5%
+  Velvet Apsaugininkas        3  T3 build         87%     99%     0%   20.0      8%
+  Neoninė Kobra               3  T3 build         76%    100%     0%   16.3     62%
+  Kumščių Daktaras            3  T3 build         62%     97%     0%   20.8      0%
+☠ Šešėlis                     3  T3 build         47%     99%     0%   20.0     16%
+  Uosto Titanas               4  T4 build         91%     99%     0%   18.8      9%
+  Sindikato Egzekutorius      4  T4 build         77%    100%     8%   18.4     46%
+☠ Asfalto Karalius            4  T4 build         51%     97%    11%   21.4     12%
+```
+
+## Testai (`npm test`)
+
+- `effects.test.js` – hook pipeline, naujas efektas be variklio keitimo, stacking/refresh, trukmė, DoT, bruožai.
+- `combat.test.js` – žalos formulė, kritas, Shield -65% + kontrataka, skydo silpnėjimas, Heal 25% / ×0.5, ištvermė, iniciatyva, determinizmas, eskalacija, consumable.
+- `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
+- `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
+- `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `web.test.js` – registracija, 5 meniu, visi 16 vietovių ekranai su breadcrumb, kova per HTTP.

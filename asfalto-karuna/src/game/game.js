@@ -1,0 +1,676 @@
+// ─── Žaidimo servisas: DB būsena + vietovių veiksmai ───────────────────────
+// Kiekviena vietovė grąžina "options" – mygtukų sąrašą su kaina (AP/$/Heat/Scrap)
+// ir sėkmės tikimybe. Tas pats sąrašas naudojamas ir UI, ir validacijai: ko nėra
+// sąraše arba kas disabled – to įvykdyti negalima.
+import { createBattle, resolveTurn, useConsumable } from '../engine/combat.js';
+import { createRng, randomSeed } from '../engine/rng.js';
+import { smartPolicy } from '../engine/policies.js';
+import { DISTRICTS, LOCATIONS, getDistrict, getLocation } from '../data/locations.js';
+import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
+import { activitiesAt } from '../data/activities.js';
+import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
+import { MISSION_TEMPLATES } from '../data/missions.js';
+import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
+import { tx } from '../db.js';
+import * as R from './economy.js';
+
+const winCache = new Map();
+
+export class GameError extends Error {}
+const fail = (msg) => { throw new GameError(msg); };
+const PLAYER_COLS = ['hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
+  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
+
+export class Game {
+  constructor(db, { now = () => Date.now(), rng = null } = {}) {
+    this.db = db;
+    this.now = now;
+    this.rng = rng ?? createRng(randomSeed()); // ne-kovinis atsitiktinumas (sukimai, pasalos)
+  }
+
+  // ════════════════ Auth ════════════════
+  register(username, password) {
+    const err = validateCredentials(username, password);
+    if (err) fail(err);
+    if (this.db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) fail('Toks vardas jau užimtas');
+    const { salt, hash } = hashPassword(password);
+    const t = this.now();
+    return tx(this.db, () => {
+      const { lastInsertRowid: id } = this.db.prepare('INSERT INTO users (username, pass_hash, salt, created_at) VALUES (?, ?, ?, ?)').run(username, hash, salt, t);
+      this.db.prepare(`INSERT INTO players (user_id, hp, str, def, agi, vit, cash, ap, ap_at, heat_at, hp_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, R.maxHp(R.START.vit), R.START.str, R.START.def, R.START.agi, R.START.vit, R.START.cash, R.START.ap, t, t, t);
+      this.event(Number(id), 'Atvykai į Skersgatvius. Asfaltas karštas, o tu – niekas. Kol kas.');
+      return Number(id);
+    });
+  }
+
+  login(username, password) {
+    const u = this.db.prepare('SELECT * FROM users WHERE username = ?').get(username ?? '');
+    if (!u || !verifyPassword(password ?? '', u.salt, u.pass_hash)) fail('Neteisingas vardas arba slaptažodis');
+    return u.id;
+  }
+
+  // ════════════════ Žaidėjo būsena ════════════════
+  getPlayer(userId) {
+    const row = this.db.prepare('SELECT p.*, u.username FROM players p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?').get(userId);
+    if (!row) fail('Žaidėjas nerastas');
+    const p = { ...row, bosses: JSON.parse(row.bosses) };
+    this.applyTime(p);
+    return this.enrich(p);
+  }
+
+  /** Tingus laiko apdorojimas: AP regen, Heat mažėjimas, HP regen. */
+  applyTime(p) {
+    const t = this.now();
+    const inBattle = !!this.activeBattleRow(p.user_id);
+    const tick = (field, atField, ms, apply) => {
+      const n = Math.floor((t - p[atField]) / ms);
+      if (n > 0) { apply(n); p[atField] += n * ms; }
+    };
+    tick('ap', 'ap_at', R.AP_REGEN_MS, (n) => { p.ap = Math.min(R.AP_MAX, p.ap + n); });
+    if (p.ap >= R.AP_MAX) p.ap_at = t;
+    tick('heat', 'heat_at', R.HEAT_DECAY_MS, (n) => { p.heat = Math.max(0, p.heat - n); });
+    tick('hp', 'hp_at', R.HP_REGEN_MS, (n) => {
+      if (!inBattle) p.hp = Math.min(R.maxHp(p.vit), p.hp + Math.ceil(R.maxHp(p.vit) * 0.01) * n);
+    });
+    this.savePlayer(p);
+  }
+
+  enrich(p) {
+    const gear = this.gearOf(p.user_id);
+    const weapon = gear.find((g) => g.equipped && g.def.slot === 'weapon');
+    const armor = gear.find((g) => g.equipped && g.def.slot === 'armor');
+    p.maxHp = R.maxHp(p.vit);
+    p.weaponBonus = weapon ? itemBonus(weapon.def, weapon.level) : 0;
+    p.armorBonus = armor ? itemBonus(armor.def, armor.level) : 0;
+    p.totalDef = p.def + p.armorBonus;
+    p.weapon = weapon ?? null;
+    p.armor = armor ?? null;
+    p.rank = R.rankOf(p.rep, !!p.crowned);
+    p.heatLevel = R.heatLevel(p.heat);
+    p.tier = Math.max(...DISTRICTS.filter((d) => this.districtLock(p, d) === null).map((d) => d.tier));
+    return p;
+  }
+
+  savePlayer(p) {
+    const vals = PLAYER_COLS.map((c) => (c === 'bosses' ? JSON.stringify(p.bosses) : p[c]));
+    this.db.prepare(`UPDATE players SET ${PLAYER_COLS.map((c) => `${c} = ?`).join(', ')} WHERE user_id = ?`).run(...vals, p.user_id);
+  }
+
+  event(userId, text) {
+    this.db.prepare('INSERT INTO events (user_id, at, text) VALUES (?, ?, ?)').run(userId, this.now(), text);
+  }
+  events(userId, limit = 8) {
+    return this.db.prepare('SELECT * FROM events WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit);
+  }
+
+  gearOf(userId) {
+    return this.db.prepare('SELECT * FROM inventory WHERE user_id = ? ORDER BY equipped DESC, id').all(userId)
+      .map((r) => ({ ...r, def: getGear(r.item_id) }));
+  }
+  consumablesOf(userId) {
+    return this.db.prepare('SELECT * FROM consumables WHERE user_id = ? AND qty > 0').all(userId)
+      .map((r) => ({ ...r, def: getConsumable(r.item_id) }));
+  }
+
+  // ── Resursų pokyčiai ──
+  pay(p, { ap = 0, cash = 0, scrap = 0 }) {
+    if (p.ap < ap) fail(`Trūksta energijos: reikia ${ap} AP`);
+    if (p.cash < cash) fail(`Trūksta pinigų: reikia $${cash}`);
+    if (p.scrap < scrap) fail(`Trūksta Scrap: reikia ${scrap}`);
+    if (ap && p.ap >= R.AP_MAX) p.ap_at = this.now();
+    p.ap -= ap; p.cash -= cash; p.scrap -= scrap;
+  }
+
+  earn(p, cash) {
+    p.cash += cash;
+    if (cash > 0) this.bumpMission(p, 'earn', cash);
+  }
+
+  /** Heat pokytis. Pasiekus 100% – REIDAS. Grąžina reido info arba null. */
+  changeHeat(p, delta) {
+    p.heat = Math.max(0, Math.min(100, p.heat + delta));
+    if (p.heat < 100) return null;
+    const lost = Math.floor(p.cash * R.RAID.cashLoss);
+    p.cash -= lost;
+    p.ap = 0;
+    p.ap_at = this.now();
+    p.heat = R.RAID.heatAfter;
+    this.event(p.user_id, `🚨 REIDAS! Policija konfiskavo $${lost}, AP = 0, Heat → ${R.RAID.heatAfter}%.`);
+    return { lost };
+  }
+
+  // ════════════════ Navigacija / užraktai ════════════════
+  /** null = atrakinta, kitaip – priežastis tekstu. */
+  districtLock(p, d) {
+    if (!d.unlock) return null;
+    const needRep = p.rep < d.unlock.rep;
+    const needBoss = !p.bosses.includes(d.unlock.boss);
+    if (!needRep && !needBoss) return null;
+    const boss = getEnemy(d.unlock.boss);
+    const parts = [];
+    if (needRep) parts.push(`${d.unlock.rep} Rep (turi ${p.rep})`);
+    if (needBoss) parts.push(`įveikti bosą „${boss.name}“`);
+    return `Reikia ${parts.join(' ir ')}`;
+  }
+
+  locationLock(p, loc) {
+    const dLock = this.districtLock(p, getDistrict(loc.district));
+    if (dLock) return dLock;
+    if (loc.legal && R.legalBlocked(p.heat)) return `Per karšta: Heat ${p.heat}% ≥ 70% – legalios vietovės uždarytos`;
+    return null;
+  }
+
+  mapView(p) {
+    return DISTRICTS.map((d) => ({
+      ...d,
+      lock: this.districtLock(p, d),
+      locations: LOCATIONS.filter((l) => l.district === d.id).map((l) => ({ ...l, lock: this.locationLock(p, l) })),
+    }));
+  }
+
+  // ════════════════ Vietovių mygtukai ════════════════
+  /**
+   * Option: { key, group, label, sub, cost: {ap, cash, scrap, heat}, gain, chance, disabled, reason, run }
+   */
+  options(p, loc) {
+    const lock = this.locationLock(p, loc);
+    const active = this.activeBattleRow(p.user_id);
+    const opts = (this[`opts_${loc.type}`]?.(p, loc) ?? []).map((o) => ({ cost: {}, ...o }));
+    for (const o of opts) {
+      if (o.disabled) continue;
+      const c = o.cost;
+      if (lock) o.reason = lock;
+      else if (active) o.reason = 'Pirma užbaik aktyvią kovą';
+      else if (c.ap && p.ap < c.ap) o.reason = `Trūksta AP (${p.ap}/${c.ap})`;
+      else if (c.cash && p.cash < c.cash) o.reason = `Trūksta $ (${p.cash}/${c.cash})`;
+      else if (c.scrap && p.scrap < c.scrap) o.reason = `Trūksta Scrap (${p.scrap}/${c.scrap})`;
+      else if (o.fight && !o.noHpCheck && p.hp < p.maxHp * R.MIN_FIGHT_HP) o.reason = `Per mažai HP kovai (reikia ≥${Math.ceil(p.maxHp * R.MIN_FIGHT_HP)}) – užsuk į kliniką`;
+      o.disabled = !!o.reason;
+    }
+    return opts;
+  }
+
+  perform(userId, locId, key) {
+    const loc = getLocation(locId) ?? fail('Tokios vietovės nėra');
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const opt = this.options(p, loc).find((o) => o.key === key) ?? fail('Toks veiksmas negalimas');
+      if (opt.disabled) fail(opt.reason ?? 'Negalima');
+      if (opt.cost.ap || opt.cost.cash || opt.cost.scrap) this.pay(p, opt.cost);
+      const result = opt.run(p) ?? {};
+      this.savePlayer(p);
+      return { ok: true, ...result };
+    });
+  }
+
+  // ── Arenos ──
+  fightOption(p, loc, enemy, extra = {}) {
+    const beaten = p.bosses.includes(enemy.id);
+    return {
+      key: `fight:${enemy.id}${extra.keySuffix ?? ''}`,
+      group: enemy.boss ? 'Bosas' : 'Kovos',
+      label: `${enemy.boss ? '☠ ' : ''}${enemy.name}`,
+      sub: `${enemy.blurb ?? ''} HP ${enemy.maxHp} · STR ${enemy.str} · DEF ${enemy.def}${enemy.traits.length ? ' · bruožai: ' + enemy.traits.length : ''}${beaten ? ' · jau įveiktas' : ''}`,
+      cost: { ap: extra.ap ?? loc.apCost },
+      gain: extra.gain ?? `+$${enemy.reward.cash} · +${enemy.reward.rep} Rep`,
+      chance: this.estimateWin(p, enemy),
+      fight: true,
+      run: (pl) => this.startBattle(pl, enemy, extra.mode ?? (enemy.boss ? 'boss' : 'arena'), extra.meta ?? {}),
+    };
+  }
+
+  opts_arena(p, loc) {
+    return enemiesAt(loc.id).map((e) => this.fightOption(p, loc, e));
+  }
+
+  opts_betArena(p, loc) {
+    const out = [];
+    for (const e of enemiesAt(loc.id)) {
+      for (const bet of R.BET_OPTIONS) {
+        if (bet > 0 && bet > Math.max(p.cash, 50)) continue;
+        const o = this.fightOption(p, loc, e, {
+          keySuffix: `:${bet}`, mode: e.boss ? 'boss' : 'bet', meta: { bet, odds: e.odds },
+          gain: bet ? `statymas $${bet} × ${e.odds} = $${Math.round(bet * e.odds)} (+$${e.reward.cash}, +${e.reward.rep} Rep)` : `+$${e.reward.cash} · +${e.reward.rep} Rep (be statymo)`,
+        });
+        o.cost = { ap: loc.apCost, cash: bet };
+        o.label = bet ? `${o.label} · statau $${bet}` : o.label;
+        o.betRow = bet > 0;
+        out.push(o);
+      }
+    }
+    return out;
+  }
+
+  opts_survivalArena(p, loc) {
+    const series = ENEMIES.filter((e) => e.arena === loc.id && e.series).sort((a, b) => a.series - b.series);
+    const out = [];
+    if (p.velvet_stage > 0) {
+      const next = series[p.velvet_stage - 1];
+      out.push(this.fightOption(p, loc, next, {
+        ap: 0, mode: 'velvet', meta: { stage: p.velvet_stage }, keySuffix: ':cont',
+        gain: `kova ${p.velvet_stage}/${R.VELVET.series} · +$${next.reward.cash} · +${next.reward.rep} Rep`,
+      }));
+      out.at(-1).group = 'Išlikimo serija (aktyvi)';
+      out.at(-1).noHpCheck = true; // serijoje gydytis negalima, todėl HP slenkstis netaikomas
+      out.push({ key: 'forfeit', group: 'Išlikimo serija (aktyvi)', label: 'Pasiduoti (serija baigiasi)', sub: 'Uždirbti pinigai lieka.', run: (pl) => { pl.velvet_stage = 0; return { msg: 'Pasidavei. Serija baigta.' }; } });
+    } else {
+      const total = series.reduce((s, e) => s + e.reward.cash, 0) + R.VELVET.bonus.cash;
+      out.push({
+        key: 'series', group: 'Išlikimo serija', label: `Pradėti 3 kovų seriją`,
+        sub: `${series.map((e) => e.name).join(' → ')}. Tarp kovų atsistato tik ${R.VELVET.healBetween * 100}% HP.`,
+        cost: { ap: loc.apCost }, gain: `iki $${total} · bonusas +${R.VELVET.bonus.rep} Rep`,
+        chance: series.reduce((acc, e) => acc * this.estimateWin(p, e), 1), fight: true,
+        run: (pl) => { pl.velvet_stage = 1; return this.startBattle(pl, series[0], 'velvet', { stage: 1 }); },
+      });
+    }
+    for (const b of ENEMIES.filter((e) => e.arena === loc.id && e.boss)) out.push(this.fightOption(p, loc, b, { ap: 4 }));
+    return out;
+  }
+
+  opts_championArena(p, loc) {
+    return enemiesAt(loc.id).map((e) => this.fightOption(p, loc, e, e.boss ? { gain: `+$${e.reward.cash} · +${e.reward.rep} Rep · 👑 KARŪNA` } : {}));
+  }
+
+  // ── Sukimai / kontraktai / įtaka ──
+  activityOption(p, a) {
+    const chance = R.successChance(a, p);
+    const fmtHeat = (h) => (h > 0 ? `+${h}` : `${h}`);
+    return {
+      key: `do:${a.id}`,
+      group: a.legal ? 'Kontraktai' : 'Sukimai',
+      label: a.name,
+      sub: `Rizika: ${a.risk}. Nesėkmė: ${a.fail.fine[1] ? `bauda $${a.fail.fine[0]}–${a.fail.fine[1]}` : ''}${a.fail.fine[1] && a.fail.hp[1] ? ', ' : ''}${a.fail.hp[1] ? `-${a.fail.hp[0]}–${a.fail.hp[1]} HP` : ''}, Heat ${fmtHeat(a.heat.fail)}%.${!a.legal && R.ambushChance(p.heat + a.heat.success) ? ' ⚠ 20% pasala!' : ''}`,
+      cost: { ap: a.ap, heat: a.heat.success },
+      gain: `$${a.reward.cash[0]}–${a.reward.cash[1]} · +${a.reward.rep} Rep${a.reward.scrap ? ` · ${a.reward.scrap[0]}–${a.reward.scrap[1]} Scrap` : ''}`,
+      chance,
+      run: (pl) => this.doActivity(pl, a, chance),
+    };
+  }
+
+  doActivity(p, a, chance) {
+    const rng = this.rng;
+    const ok = rng() < chance;
+    let msg;
+    if (ok) {
+      const cash = rng.int(...a.reward.cash);
+      const scrap = a.reward.scrap ? rng.int(...a.reward.scrap) : 0;
+      this.earn(p, cash);
+      p.rep += a.reward.rep;
+      p.scrap += scrap;
+      msg = `✔ ${a.name}: +$${cash}, +${a.reward.rep} Rep${scrap ? `, +${scrap} Scrap` : ''}, Heat ${a.heat.success > 0 ? '+' : ''}${a.heat.success}%`;
+      this.bumpMission(p, a.legal ? 'contract' : 'hustle_success', 1);
+      if (scrap) this.bumpMission(p, 'scrap', scrap);
+    } else {
+      const fine = Math.min(p.cash, rng.int(...a.fail.fine));
+      const hp = rng.int(...a.fail.hp);
+      p.cash -= fine;
+      p.hp = Math.max(1, p.hp - hp);
+      msg = `✘ ${a.name} nepavyko${fine ? `: bauda $${fine}` : ''}${hp ? `, -${hp} HP` : ''}, Heat ${a.heat.fail > 0 ? '+' : ''}${a.heat.fail}%`;
+    }
+    this.event(p.user_id, msg);
+    const raid = this.changeHeat(p, ok ? a.heat.success : a.heat.fail);
+    if (raid) return { msg: `${msg}. 🚨 REIDAS! -$${raid.lost}, AP = 0.`, ok };
+    if (!a.legal && rng() < R.ambushChance(p.heat)) {
+      const amb = AMBUSHERS[p.tier];
+      this.event(p.user_id, `⚠ Pasala! ${amb.name} užkirto kelią.`);
+      this.startBattle(p, amb, 'ambush', {});
+      return { msg: `${msg}. ⚠ PASALA!`, redirect: '/battle', ok };
+    }
+    return { msg, ok };
+  }
+
+  opts_hustle(p, loc) { return activitiesAt(loc.id).map((a) => this.activityOption(p, a)); }
+  opts_contracts(p, loc) { return activitiesAt(loc.id).map((a) => this.activityOption(p, a)); }
+
+  opts_council(p, loc) {
+    const bribe = R.bribeCost(p.heat);
+    return [
+      {
+        key: 'bribe', group: 'Kyšiai', label: 'Kyšis – Heat nulinimas', sub: `Heat ${p.heat}% → 0%. Kaina auga su Heat ($40 už 1%).`,
+        cost: { ap: bribe.ap, cash: bribe.cash, heat: -p.heat }, chance: 1,
+        disabled: p.heat === 0, reason: p.heat === 0 ? 'Heat jau 0%' : null,
+        run: (pl) => { pl.heat = 0; pl.heat_at = this.now(); this.event(pl.user_id, `Taryba „pamiršo“ tavo bylą. Heat 0%.`); return { msg: 'Heat nulintas.' }; },
+      },
+      ...activitiesAt(loc.id).map((a) => ({ ...this.activityOption(p, a), group: 'Įtakos veiklos' })),
+    ];
+  }
+
+  // ── Klinika ──
+  opts_clinic(p) {
+    const missing = p.maxHp - p.hp;
+    const partial = R.clinicPartial(p.heat);
+    const full = R.clinicFull(missing, p.heat);
+    const note = R.healPriceMult(p.heat) > 1 ? ' (Heat ≥40%: +25% kaina)' : '';
+    const series = p.velvet_stage > 0;
+    const full_ = missing === 0 || series;
+    const why = series ? 'Vyksta Velvet serija – gydytis negalima' : 'HP pilnas';
+    return [
+      { key: 'partial', group: 'Gydymas', label: `Sutvarstyti (+${partial.hp} HP)`, sub: `Greitai ir pigiai${note}.`, cost: { cash: partial.cash }, chance: 1, gain: `+${Math.min(partial.hp, missing)} HP`,
+        disabled: full_, reason: full_ ? why : null, run: (pl) => { pl.hp = Math.min(pl.maxHp, pl.hp + partial.hp); return { msg: `Sutvarstė. HP ${pl.hp}/${pl.maxHp}` }; } },
+      { key: 'full', group: 'Gydymas', label: 'Pilnas atstatymas', sub: `Visas HP${note}.`, cost: { cash: full }, chance: 1, gain: `+${missing} HP`,
+        disabled: full_, reason: full_ ? why : null, run: (pl) => { pl.hp = pl.maxHp; return { msg: 'Kaip naujas.' }; } },
+    ];
+  }
+
+  // ── Parduotuvės ──
+  buyGearOption(p, g) {
+    return {
+      key: `buy:${g.id}`, group: g.slot === 'weapon' ? 'Ginklai' : 'Šarvai', label: g.name,
+      sub: `${g.slot === 'weapon' ? `+${g.bonus} WeaponBonus` : `+${g.bonus} DEF`} · Tier ${g.tier}`,
+      cost: { cash: g.price }, chance: 1,
+      disabled: g.tier > p.tier, reason: g.tier > p.tier ? `Reikia Tier ${g.tier}` : null,
+      run: (pl) => {
+        this.db.prepare('INSERT INTO inventory (user_id, item_id) VALUES (?, ?)').run(pl.user_id, g.id);
+        return { msg: `Nusipirkai: ${g.name}. Užsidėk per „Veikėjas“.` };
+      },
+    };
+  }
+
+  opts_pawnshop(p, loc) {
+    const buy = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g));
+    const sell = this.gearOf(p.user_id).map((it) => ({
+      key: `sell:${it.id}`, group: 'Parduoti', label: `Parduoti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
+      sub: it.equipped ? 'Šiuo metu užsidėtas' : '', gain: `+$${sellPrice(it.def, it.level)}`, chance: 1,
+      run: (pl) => {
+        this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
+        this.earn(pl, sellPrice(it.def, it.level));
+        return { msg: `Pardavei ${it.def.name}.` };
+      },
+    }));
+    return [...buy, ...sell];
+  }
+
+  opts_blackMarket(p, loc) {
+    const cons = CONSUMABLES.map((c) => ({
+      key: `buyc:${c.id}`, group: 'Kovos consumable', label: c.name, sub: `${c.desc} · turi: ${this.consumablesOf(p.user_id).find((x) => x.item_id === c.id)?.qty ?? 0}`,
+      cost: { cash: c.price }, chance: 1,
+      run: (pl) => {
+        this.db.prepare('INSERT INTO consumables (user_id, item_id, qty) VALUES (?, ?, 1) ON CONFLICT(user_id, item_id) DO UPDATE SET qty = qty + 1').run(pl.user_id, c.id);
+        return { msg: `Nusipirkai: ${c.name}.` };
+      },
+    }));
+    const gear = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g));
+    const dismantle = this.gearOf(p.user_id).filter((it) => !it.equipped).map((it) => ({
+      key: `scrap:${it.id}`, group: 'Išardyti į Scrap', label: `Išardyti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
+      gain: `+${scrapValue(it.def, it.level)} Scrap`, chance: 1,
+      run: (pl) => {
+        this.db.prepare('DELETE FROM inventory WHERE id = ?').run(it.id);
+        pl.scrap += scrapValue(it.def, it.level);
+        this.bumpMission(pl, 'scrap', scrapValue(it.def, it.level));
+        return { msg: `Išardei ${it.def.name}.` };
+      },
+    }));
+    return [...cons, ...gear, ...dismantle];
+  }
+
+  opts_gym(p) {
+    const c = R.trainCost(p.trains);
+    return Object.entries(R.TRAIN_STATS).map(([stat, label]) => ({
+      key: `train:${stat}`, group: 'Treniruotės', label: `${label}: ${p[stat]} → ${p[stat] + 1}`,
+      sub: stat === 'vit' ? `MaxHP ${p.maxHp} → ${R.maxHp(p.vit + 1)}` : stat === 'agi' ? 'Kritinis smūgis +1%, sukimų sėkmė +0.5%' : stat === 'str' ? 'Žala +1' : 'Gaunama žala -0.6',
+      cost: { ap: c.ap, cash: c.cash }, chance: 1,
+      run: (pl) => {
+        pl[stat] += 1; pl.trains += 1;
+        if (stat === 'vit') pl.hp += 10;
+        this.bumpMission(pl, 'train', 1);
+        return { msg: `${label} pakilo iki ${pl[stat]}.` };
+      },
+    }));
+  }
+
+  opts_bar(p) {
+    if (!p.owns_bar) {
+      return [{ key: 'buybar', group: 'Nuosavybė', label: 'Nupirkti barą', sub: 'Atrakina legalią priedangą (Heat mažinimą).', cost: { cash: R.BAR.price }, chance: 1,
+        run: (pl) => { pl.owns_bar = 1; this.event(pl.user_id, '🥃 Nusipirkai Klubo barą. Dabar turi legalią priedangą.'); return { msg: 'Baras tavo!' }; } }];
+    }
+    return [{ key: 'cover', group: 'Legali priedanga', label: `„Švari“ apyvarta (-${R.BAR.coverHeat}% Heat)`, sub: 'Sąskaitos, kvitai, viskas tvarkinga.',
+      cost: { ap: R.BAR.coverAp, cash: R.BAR.coverCash, heat: -Math.min(p.heat, R.BAR.coverHeat) }, chance: 1,
+      disabled: p.heat === 0, reason: p.heat === 0 ? 'Heat jau 0%' : null,
+      run: (pl) => { this.changeHeat(pl, -R.BAR.coverHeat); return { msg: `Heat sumažėjo iki ${pl.heat}%.` }; } }];
+  }
+
+  opts_modShop(p) {
+    return this.gearOf(p.user_id).map((it) => {
+      const max = it.level >= UPGRADE.maxLevel;
+      const scrap = UPGRADE.scrapCost(it.def.tier, it.level);
+      return {
+        key: `up:${it.id}`, group: 'Tobulinimas', label: `${it.def.name} +${it.level} → +${it.level + 1}`,
+        sub: `${it.def.slot === 'weapon' ? 'WeaponBonus' : 'DEF'} ${itemBonus(it.def, it.level)} → ${itemBonus(it.def, it.level + 1)}${it.equipped ? ' · užsidėtas' : ''}`,
+        cost: { scrap }, chance: 1, disabled: max, reason: max ? 'Maksimalus lygis' : null,
+        run: () => { this.db.prepare('UPDATE inventory SET level = level + 1 WHERE id = ?').run(it.id); return { msg: `${it.def.name} patobulintas iki +${it.level + 1}.` }; },
+      };
+    });
+  }
+
+  ownArenaPending(p) {
+    if (!p.arena_level) return 0;
+    const hours = Math.min(R.OWN_ARENA.capHours, (this.now() - p.arena_collected_at) / 3600_000);
+    return Math.floor(hours * R.OWN_ARENA.incomePerHour(p.arena_level));
+  }
+
+  opts_ownArena(p) {
+    const out = [];
+    if (p.arena_level > 0) {
+      const pending = this.ownArenaPending(p);
+      out.push({ key: 'collect', group: 'Pajamos', label: `Surinkti pajamas`, sub: `$${R.OWN_ARENA.incomePerHour(p.arena_level)}/val., kaupiasi iki ${R.OWN_ARENA.capHours} val.`,
+        gain: `+$${pending}`, chance: 1, disabled: pending <= 0, reason: pending <= 0 ? 'Dar nesukaupta' : null,
+        run: (pl) => { this.earn(pl, pending); pl.arena_collected_at = this.now(); return { msg: `Surinkai $${pending}.` }; } });
+    }
+    if (p.arena_level < R.OWN_ARENA.maxLevel) {
+      const lvl = p.arena_level;
+      out.push({ key: 'arena-up', group: 'Nuosavybė', label: lvl ? `Plėsti areną (lygis ${lvl + 1})` : 'Nupirkti areną',
+        sub: `Pajamos → $${R.OWN_ARENA.incomePerHour(lvl + 1)}/val.`, cost: { cash: R.OWN_ARENA.price(lvl) }, chance: 1,
+        run: (pl) => {
+          if (pl.arena_level > 0) this.earn(pl, this.ownArenaPending(pl));
+          pl.arena_level += 1; pl.arena_collected_at = this.now();
+          return { msg: `Arenos lygis ${pl.arena_level}.` };
+        } });
+    }
+    return out;
+  }
+
+  opts_bank(p) {
+    const out = [];
+    for (const amt of [100, 1000, 'all']) {
+      const a = amt === 'all' ? p.cash : amt;
+      const fee = Math.ceil(a * R.BANK.depositFee);
+      out.push({ key: `dep:${amt}`, group: 'Įnešti', label: `Įnešti ${amt === 'all' ? `viską ($${a})` : `$${a}`}`, sub: `Mokestis 5% ($${fee}). Bankas saugo nuo reidų.`,
+        cost: { cash: a }, gain: `+$${a - fee} banke`, chance: 1, disabled: a <= 0, reason: a <= 0 ? 'Nėra grynųjų' : null,
+        run: (pl) => { pl.bank += a - fee; return { msg: `Įnešei $${a - fee}.` }; } });
+    }
+    for (const amt of [100, 1000, 'all']) {
+      const a = amt === 'all' ? p.bank : amt;
+      const short = a <= 0 || p.bank < a;
+      out.push({ key: `wd:${amt}`, group: 'Išimti', label: `Išimti ${amt === 'all' ? `viską ($${a})` : `$${a}`}`, gain: `+$${a}`, chance: 1,
+        disabled: short, reason: short ? 'Banke per mažai' : null, run: (pl) => { pl.bank -= a; pl.cash += a; return { msg: `Išėmei $${a}.` }; } });
+    }
+    return out;
+  }
+
+  // ════════════════ Veikėjas ════════════════
+  equip(userId, invId) {
+    return tx(this.db, () => {
+      if (this.activeBattleRow(userId)) fail('Kovos metu persirengti negalima');
+      const it = this.db.prepare('SELECT * FROM inventory WHERE id = ? AND user_id = ?').get(invId, userId) ?? fail('Daiktas nerastas');
+      const slot = getGear(it.item_id).slot;
+      for (const other of this.gearOf(userId)) if (other.def.slot === slot) this.db.prepare('UPDATE inventory SET equipped = 0 WHERE id = ?').run(other.id);
+      this.db.prepare('UPDATE inventory SET equipped = ? WHERE id = ?').run(it.equipped ? 0 : 1, it.id);
+      return { msg: it.equipped ? 'Nusiėmei.' : 'Užsidėjai.' };
+    });
+  }
+
+  toggleDebug(userId) {
+    const p = this.getPlayer(userId);
+    p.debug = p.debug ? 0 : 1;
+    this.savePlayer(p);
+  }
+
+  // ════════════════ Kovos ════════════════
+  activeBattleRow(userId) {
+    return this.db.prepare("SELECT * FROM battles WHERE user_id = ? AND status = 'active'").get(userId) ?? null;
+  }
+  lastBattleRow(userId) {
+    return this.db.prepare('SELECT * FROM battles WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(userId) ?? null;
+  }
+
+  playerFighter(p) {
+    return { name: p.username, maxHp: p.maxHp, hp: p.hp, str: p.str, def: p.totalDef, agi: p.agi, weaponBonus: p.weaponBonus };
+  }
+
+  /** Laimėjimo tikimybės įvertis UI: Monte Carlo, žaidėjo pusę valdo "protingas" AI profilis. */
+  estimateWin(p, enemy, runs = 40) {
+    const f = this.playerFighter({ ...p, hp: p.maxHp });
+    const key = `${enemy.id}|${f.maxHp}|${f.str}|${f.def}|${f.agi}|${f.weaponBonus}`;
+    if (winCache.has(key)) return winCache.get(key);
+    let wins = 0;
+    for (let i = 0; i < runs; i++) {
+      let b = createBattle({ player: f, enemy, seed: 1000 + i });
+      const prng = createRng(77 + i);
+      while (b.status === 'active') b = resolveTurn(b, smartPolicy(b, prng));
+      if (b.status === 'won') wins++;
+    }
+    if (winCache.size > 5000) winCache.clear();
+    winCache.set(key, wins / runs);
+    return wins / runs;
+  }
+
+  startBattle(p, enemy, mode, meta) {
+    if (this.activeBattleRow(p.user_id)) fail('Jau vyksta kova');
+    const battle = createBattle({
+      player: this.playerFighter(p), enemy, seed: randomSeed(),
+      context: { playerHeat: p.heat }, meta: { mode, enemyId: enemy.id, arena: enemy.arena ?? null, ...meta },
+    });
+    const t = this.now();
+    this.db.prepare('INSERT INTO battles (user_id, enemy_id, mode, status, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
+      .run(p.user_id, enemy.id, mode, 'active', JSON.stringify(battle), t, t);
+    return { redirect: '/battle', msg: `Kova prieš ${enemy.name}!` };
+  }
+
+  battleAct(userId, action) {
+    return tx(this.db, () => {
+      const row = this.activeBattleRow(userId) ?? fail('Aktyvios kovos nėra');
+      const battle = resolveTurn(JSON.parse(row.state), action);
+      const p = this.getPlayer(userId);
+      if (battle.player.history.at(-1) === 'shield' && battle.enemy.history.at(-1) === 'attack') this.bumpMission(p, 'block', 1);
+      this.db.prepare('UPDATE battles SET state = ?, status = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(battle), battle.status, this.now(), row.id);
+      if (battle.status !== 'active') this.finishBattle(p, battle);
+      this.savePlayer(p);
+      return battle;
+    });
+  }
+
+  battleItem(userId, itemId) {
+    return tx(this.db, () => {
+      const row = this.activeBattleRow(userId) ?? fail('Aktyvios kovos nėra');
+      const c = this.db.prepare('SELECT qty FROM consumables WHERE user_id = ? AND item_id = ?').get(userId, itemId);
+      if (!c?.qty) fail('Tokio daikto neturi');
+      const battle = useConsumable(JSON.parse(row.state), 'player', getConsumable(itemId));
+      this.db.prepare('UPDATE consumables SET qty = qty - 1 WHERE user_id = ? AND item_id = ?').run(userId, itemId);
+      this.db.prepare('UPDATE battles SET state = ? WHERE id = ?').run(JSON.stringify(battle), row.id);
+      return battle;
+    });
+  }
+
+  finishBattle(p, battle) {
+    const enemy = getEnemy(battle.meta.enemyId);
+    const { mode } = battle.meta;
+    p.hp = Math.max(1, battle.player.hp);
+    p.hp_at = this.now();
+    const lines = [];
+    if (battle.status === 'won') {
+      p.wins += 1;
+      this.earn(p, enemy.reward.cash);
+      p.rep += enemy.reward.rep;
+      lines.push(`+$${enemy.reward.cash}, +${enemy.reward.rep} Rep`);
+      if (mode === 'bet' && battle.meta.bet) {
+        const payout = Math.round(battle.meta.bet * battle.meta.odds);
+        this.earn(p, payout);
+        lines.push(`lažybos: +$${payout}`);
+      }
+      if (enemy.boss && !p.bosses.includes(enemy.id)) {
+        p.bosses.push(enemy.id);
+        const unlocked = DISTRICTS.find((d) => d.unlock?.boss === enemy.id);
+        if (unlocked) lines.push(`bosas įveiktas – ${unlocked.name} atsirakins su ${unlocked.unlock.rep} Rep`);
+      }
+      if (enemy.id === 'karalius') { p.crowned = 1; lines.push('👑 ASFALTO KARŪNA TAVO!'); }
+      if (mode === 'velvet') {
+        if (p.velvet_stage >= 3) {
+          p.velvet_stage = 0;
+          this.earn(p, R.VELVET.bonus.cash);
+          p.rep += R.VELVET.bonus.rep;
+          lines.push(`serija įveikta! bonusas +$${R.VELVET.bonus.cash}, +${R.VELVET.bonus.rep} Rep`);
+        } else {
+          p.velvet_stage += 1;
+          const heal = Math.round(p.maxHp * R.VELVET.healBetween);
+          p.hp = Math.min(p.maxHp, p.hp + heal);
+          lines.push(`+${heal} HP. Toliau: kova ${p.velvet_stage}/3`);
+        }
+      }
+      this.bumpMission(p, 'win_fight', 1);
+    } else if (battle.status === 'lost') {
+      p.losses += 1;
+      const loss = Math.floor(p.cash * R.LOSS_CASH_PENALTY);
+      p.cash -= loss;
+      if (mode === 'velvet') p.velvet_stage = 0;
+      lines.push(`-$${loss}${mode === 'bet' && battle.meta.bet ? ` (ir statymas $${battle.meta.bet})` : ''}`);
+    } else {
+      if (mode === 'velvet') p.velvet_stage = 0;
+      lines.push('be atlygio');
+    }
+    battle.result = lines.join(' · ');
+    const verb = { won: 'Laimėjai', lost: 'Pralaimėjai', draw: 'Lygiosios' }[battle.status];
+    this.event(p.user_id, `${verb} prieš ${enemy.name}: ${battle.result}`);
+    this.db.prepare("UPDATE battles SET state = ? WHERE user_id = ? AND id = (SELECT MAX(id) FROM battles WHERE user_id = ?)").run(JSON.stringify(battle), p.user_id, p.user_id);
+  }
+
+  // ════════════════ Misijos ir reitingas ════════════════
+  day() { return new Date(this.now()).toISOString().slice(0, 10); }
+
+  missions(p) {
+    const day = this.day();
+    let rows = this.db.prepare('SELECT * FROM missions WHERE user_id = ? AND day = ?').all(p.user_id, day);
+    if (!rows.length) {
+      const pool = MISSION_TEMPLATES.filter((m) => m.minTier <= p.tier);
+      const rng = createRng(hash(`${p.user_id}:${day}`));
+      const picked = pool.map((m) => [rng(), m]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(([, m]) => m);
+      for (const m of picked) this.db.prepare('INSERT INTO missions (user_id, day, template_id) VALUES (?, ?, ?)').run(p.user_id, day, m.id);
+      rows = this.db.prepare('SELECT * FROM missions WHERE user_id = ? AND day = ?').all(p.user_id, day);
+    }
+    return rows.map((r) => ({ ...r, tpl: MISSION_TEMPLATES.find((m) => m.id === r.template_id) }));
+  }
+
+  bumpMission(p, kind, amount) {
+    const day = this.day();
+    for (const tpl of MISSION_TEMPLATES.filter((m) => m.kind === kind)) {
+      this.db.prepare('UPDATE missions SET progress = MIN(?, progress + ?) WHERE user_id = ? AND day = ? AND template_id = ? AND claimed = 0')
+        .run(tpl.target, amount, p.user_id, day, tpl.id);
+    }
+  }
+
+  claimMission(userId, templateId) {
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const m = this.missions(p).find((x) => x.template_id === templateId) ?? fail('Misija nerasta');
+      if (m.claimed) fail('Jau atsiimta');
+      if (m.progress < m.tpl.target) fail('Misija dar neįvykdyta');
+      this.db.prepare('UPDATE missions SET claimed = 1 WHERE user_id = ? AND day = ? AND template_id = ?').run(userId, m.day, templateId);
+      p.cash += m.tpl.reward.cash;
+      p.rep += m.tpl.reward.rep;
+      this.savePlayer(p);
+      return { msg: `Misija „${m.tpl.name}“: +$${m.tpl.reward.cash}, +${m.tpl.reward.rep} Rep` };
+    });
+  }
+
+  ranking(limit = 20) {
+    return this.db.prepare(`SELECT u.username, p.rep, p.wins, p.crowned, p.user_id FROM players p JOIN users u ON u.id = p.user_id
+      ORDER BY p.crowned DESC, p.rep DESC, p.wins DESC LIMIT ?`).all(limit)
+      .map((r, i) => ({ ...r, pos: i + 1, rank: R.rankOf(r.rep, !!r.crowned) }));
+  }
+}
+
+function hash(s) {
+  let h = 2166136261;
+  for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}

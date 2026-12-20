@@ -1,0 +1,155 @@
+import express from 'express';
+import { createSession, destroySession, userFromSession } from '../auth.js';
+import { LOCATIONS, getLocation } from '../data/locations.js';
+import { GameError } from '../game/game.js';
+import * as V from './views.js';
+
+const COOKIE = 'ak_sid';
+const PUBLIC_DIR = new URL('../../public/', import.meta.url).pathname;
+
+function parseCookies(header = '') {
+  return Object.fromEntries(
+    header.split(';').map((c) => c.trim().split('=')).filter(([k]) => k).map(([k, v]) => [k, decodeURIComponent(v ?? '')]),
+  );
+}
+
+const back = (res, to, flash = {}) => {
+  const q = new URLSearchParams(Object.entries(flash).filter(([, v]) => v)).toString();
+  res.redirect(303, q ? `${to}${to.includes('?') ? '&' : '?'}${q}` : to);
+};
+const safeRet = (r) => (typeof r === 'string' && /^\/[a-z0-9/_-]*$/i.test(r) ? r : null);
+const refPath = (req) => safeRet((req.get('referer') ?? '').replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
+const notFound = (p, what) => V.layout({ title: '404', p, body: `<h1>${what}</h1>`, crumbs: [{ label: 'Miestas', href: '/map' }, { label: '404', href: '/map' }] });
+
+export function createApp(game) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.urlencoded({ extended: false }));
+  app.use(express.static(PUBLIC_DIR, { maxAge: '1h' }));
+
+  app.use((req, res, next) => {
+    req.token = parseCookies(req.headers.cookie)[COOKIE];
+    req.user = userFromSession(game.db, req.token, game.now());
+    req.flash = { m: req.query.m, e: req.query.e };
+    next();
+  });
+  const auth = (req, res, next) => (req.user ? next() : res.redirect(303, '/'));
+  const login = (res, userId) => {
+    const token = createSession(game.db, userId, game.now());
+    res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}`);
+    res.redirect(303, '/map');
+  };
+  /** Žaidimo klaidos (GameError ir variklio validacija) → flash žinutė, ne 500. */
+  const act = (fn) => (req, res, next) => {
+    try {
+      fn(req, res);
+    } catch (e) {
+      if (e instanceof GameError || e.userFacing || /ištvermės|baigta|panaudojai|Nežinomas veiksmas/.test(e.message)) {
+        return back(res, safeRet(req.body?.ret) ?? refPath(req) ?? '/map', { e: e.message });
+      }
+      next(e);
+    }
+  };
+
+  // ── Auth ──
+  app.get('/', (req, res) => (req.user ? res.redirect(303, '/map') : res.send(V.loginPage(req.flash))));
+  app.post('/register', act((req, res) => login(res, game.register(req.body.username?.trim(), req.body.password))));
+  app.post('/login', act((req, res) => login(res, game.login(req.body.username?.trim(), req.body.password))));
+  app.post('/logout', (req, res) => {
+    if (req.token) destroySession(game.db, req.token);
+    res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; Max-Age=0`);
+    res.redirect(303, '/');
+  });
+
+  // ── Navigacija: Miestas → Rajonas → Vietovė ──
+  app.get('/map', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id) }));
+  });
+
+  app.get('/d/:id', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const d = game.mapView(p).find((x) => x.id === req.params.id);
+    if (!d) return res.status(404).send(notFound(p, 'Tokio rajono nėra'));
+    res.send(V.districtPage({ p, d, flash: req.flash }));
+  });
+
+  app.get('/l/:id', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const loc = getLocation(req.params.id);
+    if (!loc) return res.status(404).send(notFound(p, 'Tokios vietovės nėra'));
+    const lock = game.locationLock(p, loc);
+    const extra = {
+      bank: `<div class="card">Banke: <b>$${p.bank}</b> · grynieji: <b>$${p.cash}</b></div>`,
+      modShop: `<div class="card">Scrap: <b>${p.scrap}</b></div>`,
+      gym: `<div class="card mute">Treniruočių atlikta: ${p.trains}. Kaina kyla ~15% po kiekvienos.</div>`,
+      betArena: '<div class="card mute">Statymas nuskaičiuojamas prieš kovą. Laimėjus – statymas × koeficientas + įprastas atlygis.</div>',
+      ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
+    }[loc.type] ?? '';
+    res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra }));
+  });
+
+  app.post('/l/:id/do', auth, act((req, res) => {
+    const r = game.perform(req.user.id, req.params.id, String(req.body.key ?? ''));
+    back(res, r.redirect ?? safeRet(req.body.ret) ?? `/l/${req.params.id}`, { m: r.msg });
+  }));
+
+  // ── 5 meniu ekranai ──
+  app.get('/fights', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const sections = LOCATIONS.filter((l) => /arena/i.test(l.type) && l.type !== 'ownArena').map((loc) => {
+      const lock = game.locationLock(p, loc);
+      const opts = lock ? [] : game.options(p, loc).filter((o) => !o.betRow);
+      return { loc, lock, opts, more: loc.type === 'betArena' };
+    });
+    const active = game.activeBattleRow(p.user_id);
+    res.send(V.hubListPage({
+      p, title: 'Kovos', active: 'fights', sections, flash: req.flash,
+      intro: active
+        ? '<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk</span><span>›</span></a>'
+        : '<div class="mute">Laimėjimo tikimybė – greita simuliacija pagal tavo dabartinius status (pilnu HP).</div>',
+    }));
+  });
+
+  app.get('/hustles', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const sections = LOCATIONS.filter((l) => ['hustle', 'contracts', 'council'].includes(l.type)).map((loc) => {
+      const lock = game.locationLock(p, loc);
+      return { loc, lock, opts: lock ? [] : game.options(p, loc) };
+    });
+    res.send(V.hubListPage({
+      p, title: 'Sukimai', active: 'hustles', sections, flash: req.flash,
+      intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>`,
+    }));
+  });
+
+  app.get('/char', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.charPage({ p, gear: game.gearOf(p.user_id), consumables: game.consumablesOf(p.user_id), flash: req.flash }));
+  });
+  app.post('/char/equip', auth, act((req, res) => back(res, '/char', { m: game.equip(req.user.id, Number(req.body.id)).msg })));
+  app.post('/char/debug', auth, (req, res) => { game.toggleDebug(req.user.id); back(res, '/char'); });
+
+  app.get('/missions', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), flash: req.flash }));
+  });
+  app.post('/missions/claim', auth, act((req, res) => back(res, '/missions', { m: game.claimMission(req.user.id, String(req.body.id)).msg })));
+
+  // ── Kova ──
+  app.get('/battle', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const row = game.activeBattleRow(p.user_id) ?? game.lastBattleRow(p.user_id);
+    if (!row) return back(res, '/fights', { e: 'Kovos nėra – išsirink priešą.' });
+    const battle = JSON.parse(row.state);
+    res.send(V.battlePage({ p, battle, consumables: game.consumablesOf(p.user_id), flash: req.flash, debug: !!p.debug }));
+  });
+  app.post('/battle/act', auth, act((req, res) => { game.battleAct(req.user.id, String(req.body.action)); back(res, '/battle'); }));
+  app.post('/battle/item', auth, act((req, res) => { game.battleItem(req.user.id, String(req.body.item)); back(res, '/battle'); }));
+
+  app.use((err, req, res, _next) => {
+    console.error(err);
+    res.status(500).send(V.layout({ title: 'Klaida', body: `<h1>Klaida</h1><p class="mute">${V.esc(err.message)}</p><a href="/map">← Žemėlapis</a>` }));
+  });
+  return app;
+}

@@ -1,3 +1,5 @@
+> **Naujas projektas:** [`asfalto-karuna/`](asfalto-karuna/README.md) – „Asfalto Karūna“, WAP turn-based kovų RPG (Node.js + Express + SQLite).
+
 # IdleMMO — Idle MMORPG prototipas (C# / .NET 8)
 
 ## Telefone / naršyklėje

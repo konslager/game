@@ -1,0 +1,20 @@
+{
+  "name": "asfalto-karuna",
+  "version": "0.1.0",
+  "description": "Asfalto Karūna – WAP stiliaus turn-based kovų RPG (Node.js + Express + SQLite)",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
+    "sim": "node --disable-warning=ExperimentalWarning scripts/simulate.js",
+    "tune": "node --disable-warning=ExperimentalWarning scripts/tune.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
