@@ -10,11 +10,11 @@ const pct = (v) => `${Math.round(v * 100)}%`;
 const bar = (v, max, cls = '') => `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, (v / max) * 100))}%"></i></div>`;
 
 const MENU = [
-  { id: 'map', href: '/map', icon: '🗺', label: 'Žemėlapis' },
-  { id: 'fights', href: '/fights', icon: '🥊', label: 'Kovos' },
-  { id: 'hustles', href: '/hustles', icon: '💸', label: 'Sukimai' },
-  { id: 'char', href: '/char', icon: '🧍', label: 'Veikėjas' },
-  { id: 'missions', href: '/missions', icon: '🏆', label: 'Misijos/Top' },
+  { id: 'map', href: '/map', icon: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/>', label: 'Žemėlapis' },
+  { id: 'fights', href: '/fights', icon: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/>', label: 'Kovos' },
+  { id: 'hustles', href: '/hustles', icon: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>', label: 'Sukimai' },
+  { id: 'char', href: '/char', icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', label: 'Veikėjas' },
+  { id: 'missions', href: '/missions', icon: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>', label: 'Misijos/Top' },
 ];
 
 function statusBar(p) {
@@ -48,7 +48,7 @@ ${crumbsHtml(crumbs)}
 ${flash?.m ? `<div class="flash">${esc(flash.m)}</div>` : ''}${flash?.e ? `<div class="flash err">${esc(flash.e)}</div>` : ''}
 ${body}
 </div>
-${p ? `<nav class="menu"><div class="row">${MENU.map((m) => `<a href="${m.href}" class="${m.id === active ? 'on' : ''}"><span>${m.icon}</span>${m.label}</a>`).join('')}</div></nav>` : ''}
+${p ? `<nav class="menu"><div class="row">${MENU.map((m) => `<a href="${m.href}" class="${m.id === active ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.label}</a>`).join('')}</div></nav>` : ''}
 </body></html>`;
 }
 
@@ -74,38 +74,89 @@ export function loginPage(flash) {
 }
 
 // ── Žemėlapis ──
-function locRow(l) {
-  return l.lock
-    ? `<div class="loc locked"><span>${l.icon} ${esc(l.name)}<div class="lock">🔒 ${esc(l.lock)}</div></span></div>`
-    : `<a class="loc" href="/l/${l.id}"><span>${l.icon} ${esc(l.name)}<div class="mute">${esc(l.blurb)}</div></span><span>›</span></a>`;
+// Kiekvienas rajonas – sava spalva ir piešta panorama (SVG, be paveikslėlių failų).
+export const DTHEME = {
+  t1: { d: '#ff6a3d', sky: ['#24131f', '#93402a'], far: '#3b2231', near: '#140d16', win: '#ffb36b', moon: '#ffd0a0' },
+  t2: { d: '#2cc4b4', sky: ['#081b22', '#186560'], far: '#163840', near: '#081318', win: '#8af5e6', moon: '#c9fff7', crane: true },
+  t3: { d: '#e455c6', sky: ['#170920', '#6d1f6c'], far: '#35173f', near: '#100816', win: '#ff96e8', moon: '#ffd6f6', neon: true },
+  t4: { d: '#e3b54f', sky: ['#13110b', '#6b5426'], far: '#2e2817', near: '#0d0b07', win: '#ffe39a', moon: '#fff1c4', tower: true },
+};
+const LOC_TYPE = { arena: 'Arena', betArena: 'Lažybos', survivalArena: 'Išlikimas', championArena: 'Čempionatas', pawnshop: 'Parduotuvė',
+  blackMarket: 'Juodoji rinka', clinic: 'Gydymas', hustle: 'Sukimai', gym: 'Treniruotės', bar: 'Baras', modShop: 'Dirbtuvės',
+  contracts: 'Kontraktai', council: 'Įtaka', ownArena: 'Nuosavybė', bank: 'Bankas' };
+const theme = (id) => DTHEME[id] ?? DTHEME.t1;
+
+function prng(seed) { let x = seed >>> 0; return () => { x = (x + 0x6d2b79f5) >>> 0; let t = x; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+export function skyline(id) {
+  const t = theme(id);
+  const r = prng([...id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7));
+  const f = (n) => n.toFixed(1);
+  let far = '', near = '', wins = '', extra = '';
+  for (let x = -8; x < 400;) { const w = 16 + r() * 30, h = 34 + r() * 46; far += `<rect x="${f(x)}" y="${f(102 - h)}" width="${f(w)}" height="${f(h + 18)}"/>`; x += w + 3; }
+  for (let x = -6; x < 400;) {
+    const big = t.tower && x > 170 && x < 220;
+    const w = big ? 34 : 24 + r() * 34, h = big ? 98 : 26 + r() * 44, y = 114 - h;
+    near += `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}"/>`;
+    if (big) near += `<path d="M${f(x + 13)} ${f(y)}l4 -14 4 14z"/>`;
+    for (let wy = y + 6; wy < 106; wy += 8) for (let wx = x + 4; wx < x + w - 4; wx += 7) if (r() < 0.3) wins += `<rect x="${f(wx)}" y="${f(wy)}" width="3" height="4"/>`;
+    x += w + 2;
+  }
+  if (t.crane) extra = `<g stroke="${t.far}" stroke-width="3" fill="none"><path d="M60 114V30h70M60 40l20-10M120 30v22"/><path d="M300 114V42h60M300 50l16-8M352 42v18"/></g>`;
+  if (t.neon) extra = `<rect x="246" y="58" width="44" height="10" rx="3" fill="none" stroke="${t.win}" stroke-width="2" opacity=".9"/><rect x="86" y="70" width="28" height="8" rx="3" fill="none" stroke="#7fd3ff" stroke-width="2" opacity=".8"/>`;
+  return `<svg class="sky" viewBox="0 0 400 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs><linearGradient id="sky-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.sky[0]}"/><stop offset="1" stop-color="${t.sky[1]}"/></linearGradient></defs>
+    <rect width="400" height="120" fill="url(#sky-${id})"/><circle cx="330" cy="32" r="30" fill="${t.moon}" opacity=".1"/><circle cx="330" cy="32" r="13" fill="${t.moon}" opacity=".9"/>
+    <g fill="${t.far}">${far}</g>${t.crane ? extra : ''}<g fill="${t.near}">${near}</g><g fill="${t.win}" opacity=".9">${wins}</g>${t.neon ? extra : ''}
+    <rect y="113" width="400" height="7" fill="${t.near}"/></svg>`;
 }
 
+function locTile(l) {
+  if (l.lock) return `<div class="ltile locked"><span class="ic">${l.icon}</span><b>${esc(l.name)}</b><div class="lock">🔒 ${esc(l.lock)}</div></div>`;
+  return `<a class="ltile" href="/l/${l.id}"><span class="ic">${l.icon}</span><b>${esc(l.name)}</b><div class="mute">${esc(l.blurb)}</div>
+    <div class="badges"><span class="pill">${LOC_TYPE[l.type] ?? ''}</span>${l.legal ? '<span class="pill legal">legalu</span>' : ''}</div></a>`;
+}
+const tile = (href, ic, title, sub, color) => `<a class="tile" href="${href}" style="--d:${color}"><span class="ic">${ic}</span><b>${title}</b><span class="mute">${sub}</span></a>`;
+
 export function mapPage({ p, map, flash, events, battle, heist = null, gang = null }) {
-  const body = `
-    ${p.jailedMs > 0 ? `<a class="loc" href="/jail" style="border-color:var(--red)"><span>🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</span><span>›</span></a>` : ''}
-    ${battle ? `<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk į areną</span><span>›</span></a>` : ''}
-    ${heist ? `<a class="loc" href="/h/${heist.id}" style="border-color:var(--acc)"><span>🎯 Vyksta apiplėšimas: ${esc(heist.name)}</span><span>›</span></a>` : ''}
-    ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
-    ${hpRegenNote(p)}
-    <div class="grid2" style="gap:6px"><a class="loc" href="/life"><span>🏠 Kasdienybė<div class="mute">poilsis, AP, HP</div></span><span>›</span></a>
-      <a class="loc" href="/work"><span>💼 Darbo vietos<div class="mute">švarūs pinigai, Vardas</div></span><span>›</span></a></div>
-    <a class="loc" href="/g"><span>🏴 ${gang ? `<b>${esc(gang.gang.name)}</b> <span class="mute">· ${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · duoklė $${gang.pending}` : ''}</span>` : 'Gauja ir teritorijos'}</span><span>›</span></a>
-    <h1>Miestas</h1>
-    ${map.map((d) => `<div class="card ${d.lock ? 'locked' : ''}">
-      <div class="t"><a href="/d/${d.id}"><b>${d.tier}. ${esc(d.name)}</b></a><span class="mute">Tier ${d.tier} · ${esc(d.short)}</span></div>
-      ${d.lock ? `<div class="lock">🔒 ${esc(d.lock)}</div>` : `<div class="mute">${esc(d.blurb)}</div>`}
-      ${d.lock ? '' : `<div class="list">${d.locations.map(locRow).join('')}</div>`}</div>`).join('')}
+  const alerts = [
+    p.jailedMs > 0 && `<a class="alert" href="/jail">🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</a>`,
+    battle && '<a class="alert" href="/battle">⚔ Vyksta kova – grįžk į areną</a>',
+    heist && `<a class="alert gold" href="/h/${heist.id}">🎯 Vyksta apiplėšimas: ${esc(heist.name)}</a>`,
+    p.velvet_stage && `<a class="alert gold" href="/l/velvet">🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</a>`,
+  ].filter(Boolean).join('');
+  const city = map.map((d) => {
+    const t = theme(d.id);
+    return `<div class="dist ${d.lock ? 'locked' : ''}" style="--d:${t.d}"><a href="/d/${d.id}" style="color:inherit">${skyline(d.id)}</a>
+      <div class="body"><a class="name" href="/d/${d.id}" style="color:inherit"><b>${esc(d.name)}</b><span class="pill">Tier ${d.tier} · ${esc(d.short)}</span></a>
+        ${d.lock ? `<div class="lock">🔒 ${esc(d.lock)}</div>` : `<div class="mute">${esc(d.blurb)}</div>
+        <div class="locs">${d.locations.map((l) => (l.lock ? `<span class="pill dim">🔒 ${esc(l.name)}</span>` : `<a href="/l/${l.id}">${l.icon} ${esc(l.name)}</a>`)).join('')}</div>`}
+      </div></div>`;
+  }).join('');
+  const body = `${alerts}
+    <h1>Miestas</h1>${hpRegenNote(p)}
+    <div class="city">${city}</div>
+    <div class="tiles">
+      ${tile('/life', '🏠', 'Kasdienybė', 'Poilsis, AP ir HP', '#58a8ff')}
+      ${tile('/work', '💼', 'Darbo vietos', 'Švarūs pinigai ir Vardas', '#3fd49a')}
+      ${tile('/g', '🏴', gang ? esc(gang.gang.name) : 'Gauja', gang ? `${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · $${gang.pending}` : ''}` : 'Teritorijos ir duoklė', '#ff5d4a')}
+      ${tile('/inv', '🎒', 'Inventorius', 'Gerinti ir išardyti', '#b892ff')}
+    </div>
     <h2>Naujienos</h2>
     <div class="card log">${events.map((e) => `<div class="turn">${esc(e.text)}</div>`).join('') || '<span class="mute">Tylu.</span>'}</div>`;
   return layout({ title: 'Žemėlapis', body, p, active: 'map', crumbs: breadcrumb(null), flash });
 }
 
 export function districtPage({ p, d, flash, turf = [], work = [] }) {
+  const t = theme(d.id);
+  const hero = `<div class="hero ${d.lock ? 'dist locked' : ''}">${skyline(d.id)}<div class="ttl"><span class="pill">Tier ${d.tier} · ${esc(d.short)}</span>
+    <h1>${d.lock ? '🔒 ' : ''}${esc(d.name)}</h1>${d.lock ? '' : `<div class="mute">${esc(d.blurb)}</div>`}</div></div>`;
   const body = d.lock
-    ? `<h1>🔒 ${d.tier}. ${esc(d.name)}</h1><div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div>`
-    : `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div><div class="list">${d.locations.map(locRow).join('')}</div>
-      ${work.length ? `<h2>💼 Darbo vietos</h2><div class="list">${work.map((w) => `<a class="loc" href="/work"><span>${w.icon} <b>${esc(w.name)}</b><div class="mute">${esc(w.blurb)}</div></span><span>›</span></a>`).join('')}</div>` : ''}
-      ${turf.length ? `<h2>🏴 Teritorijos</h2>${turfRows(turf)}` : ''}`;
+    ? `<div style="--d:${t.d}">${hero}<div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div></div>`
+    : `<div style="--d:${t.d}">${hero}
+      <h2>Vietovės</h2><div class="locgrid">${d.locations.map(locTile).join('')}</div>
+      ${work.length ? `<h2>Darbo vietos</h2><div class="locgrid">${work.map((w) => `<a class="ltile" href="/work"><span class="ic">${w.icon}</span><b>${esc(w.name)}</b><div class="mute">${esc(w.blurb)}</div><div class="badges"><span class="pill legal">darbas</span></div></a>`).join('')}</div>` : ''}
+      ${turf.length ? `<h2>Teritorijos</h2>${turfRows(turf)}` : ''}</div>`;
   return layout({ title: d.name, body, p, active: 'map', crumbs: breadcrumb(d.id), flash });
 }
 
@@ -139,11 +190,12 @@ function groupOptions(opts, locId, ret, action) {
 
 export function locationPage({ p, loc, lock, opts, flash, extra = '' }) {
   const d = getDistrict(loc.district);
-  const body = `<h1>${loc.icon} ${esc(loc.name)}</h1><div class="mute">${esc(loc.blurb)} · ${d.tier}. ${esc(d.name)}${loc.legal ? ' · legali vietovė' : ''}</div>
+  const body = `<div style="--d:${theme(d.id).d}"><div class="lochead"><span class="ic">${loc.icon}</span><div><h1>${esc(loc.name)}</h1><div class="mute">${esc(loc.blurb)}</div>
+      <div class="meta"><span class="pill">${LOC_TYPE[loc.type] ?? ''}</span><span class="pill dim">${d.tier}. ${esc(d.name)}</span>${loc.legal ? '<span class="pill legal">legali vietovė</span>' : ''}</div></div></div>
     ${lock ? `<div class="card"><div class="lock">🔒 ${esc(lock)}</div></div>` : ''}
     ${extra}
     ${groupOptions(opts, loc.id)}
-    ${opts.length ? '' : '<div class="card mute">Čia kol kas nieko negali padaryti.</div>'}`;
+    ${opts.length ? '' : '<div class="card mute">Čia kol kas nieko negali padaryti.</div>'}</div>`;
   return layout({ title: loc.name, body, p, active: 'map', crumbs: breadcrumb(loc.id), flash });
 }
 
