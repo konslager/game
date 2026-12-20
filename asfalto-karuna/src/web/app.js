@@ -1,6 +1,6 @@
 import express from 'express';
 import { createSession, destroySession, userFromSession } from '../auth.js';
-import { LOCATIONS, getLocation } from '../data/locations.js';
+import { getDistrict, getLocation } from '../data/locations.js';
 import { GameError } from '../game/game.js';
 import * as V from './views.js';
 
@@ -69,7 +69,7 @@ export function createApp(game) {
 
   app.get('/d/:id', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    const d = game.mapView(p).find((x) => x.id === req.params.id);
+    const d = game.mapView(p).find((x) => x.id === req.params.id); // nematomi rajonai → 404
     if (!d) return res.status(404).send(notFound(p, 'Tokio rajono nėra'));
     res.send(V.districtPage({ p, d, flash: req.flash }));
   });
@@ -77,7 +77,8 @@ export function createApp(game) {
   app.get('/l/:id', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
     const loc = getLocation(req.params.id);
-    if (!loc) return res.status(404).send(notFound(p, 'Tokios vietovės nėra'));
+    if (!loc || !game.isVisible(p, loc.district)) return res.status(404).send(notFound(p, 'Tokios vietovės nėra'));
+    if (game.districtLock(p, getDistrict(loc.district))) return res.redirect(303, `/d/${loc.district}`);
     const lock = game.locationLock(p, loc);
     const extra = {
       bank: `<div class="card">Banke: <b>$${p.bank}</b> · grynieji: <b>$${p.cash}</b></div>`,
@@ -97,11 +98,7 @@ export function createApp(game) {
   // ── 5 meniu ekranai ──
   app.get('/fights', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    const sections = LOCATIONS.filter((l) => /arena/i.test(l.type) && l.type !== 'ownArena').map((loc) => {
-      const lock = game.locationLock(p, loc);
-      const opts = lock ? [] : game.options(p, loc).filter((o) => !o.betRow);
-      return { loc, lock, opts, more: loc.type === 'betArena' };
-    });
+    const sections = game.sections(p, ['arena', 'betArena', 'survivalArena', 'championArena'], { hideBetRows: true });
     const active = game.activeBattleRow(p.user_id);
     res.send(V.hubListPage({
       p, title: 'Kovos', active: 'fights', sections, flash: req.flash,
@@ -113,10 +110,7 @@ export function createApp(game) {
 
   app.get('/hustles', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    const sections = LOCATIONS.filter((l) => ['hustle', 'contracts', 'council'].includes(l.type)).map((loc) => {
-      const lock = game.locationLock(p, loc);
-      return { loc, lock, opts: lock ? [] : game.options(p, loc) };
-    });
+    const sections = game.sections(p, ['hustle', 'contracts', 'council']);
     res.send(V.hubListPage({
       p, title: 'Sukimai', active: 'hustles', sections, flash: req.flash,
       intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>`,
@@ -135,6 +129,13 @@ export function createApp(game) {
     res.send(V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), flash: req.flash }));
   });
   app.post('/missions/claim', auth, act((req, res) => back(res, '/missions', { m: game.claimMission(req.user.id, String(req.body.id)).msg })));
+
+  // ── Areštinė ──
+  app.get('/jail', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.jailPage({ p, jail: game.jailInfo(p), flash: req.flash }));
+  });
+  app.post('/jail/bail', auth, act((req, res) => back(res, '/map', { m: game.bail(req.user.id).msg })));
 
   // ── Kova ──
   app.get('/battle', auth, (req, res) => {

@@ -24,6 +24,11 @@ export const AMBUSH_CHANCE = 0.2;
 export const ambushChance = (heat) => (heat >= 70 && heat < 100 ? AMBUSH_CHANCE : 0);
 export const RAID = { cashLoss: 0.3, heatAfter: 25 };
 
+// ── Areštai: nepavykus nelegaliam sukimui ──
+export const arrestChance = (heat) => Math.min(0.6, 0.1 + heat / 200);   // 10% + Heat/2 (maks. 60%)
+export const JAIL = { minutes: (tier) => 5 * tier, heatDrop: 20 };      // T1 5 min … T4 20 min, Heat -20
+export const bailCost = (tier, heat) => 100 * tier + 5 * heat;
+
 /** Sukimo sėkmės tikimybė, kurią žaidėjas mato PRIEŠ spausdamas. */
 export function successChance(activity, player) {
   let p = activity.baseSuccess + player.agi * 0.005;

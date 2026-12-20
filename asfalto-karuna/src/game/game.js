@@ -13,19 +13,21 @@ import { MISSION_TEMPLATES } from '../data/missions.js';
 import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
 import { tx } from '../db.js';
 import * as R from './economy.js';
+import { migrate } from './migrate.js';
 
 const winCache = new Map();
 
 export class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
 const PLAYER_COLS = ['hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
-  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
+  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
 
 export class Game {
   constructor(db, { now = () => Date.now(), rng = null } = {}) {
     this.db = db;
     this.now = now;
     this.rng = rng ?? createRng(randomSeed()); // ne-kovinis atsitiktinumas (sukimai, pasalos)
+    migrate(db);
   }
 
   // ════════════════ Auth ════════════════
@@ -88,6 +90,7 @@ export class Game {
     p.armor = armor ?? null;
     p.rank = R.rankOf(p.rep, !!p.crowned);
     p.heatLevel = R.heatLevel(p.heat);
+    p.jailedMs = Math.max(0, p.jailed_until - this.now());
     p.tier = Math.max(...DISTRICTS.filter((d) => this.districtLock(p, d) === null).map((d) => d.tier));
     return p;
   }
@@ -161,11 +164,29 @@ export class Game {
     return null;
   }
 
+  /** Matomi rajonai: atrakinti + VIENAS kitas (tik pavadinimas ir sąlyga). Toliau – nerodoma. */
+  visibleDistricts(p) {
+    return DISTRICTS.filter((d) => d.tier <= p.tier + 1);
+  }
+  isVisible(p, districtId) {
+    return this.visibleDistricts(p).some((d) => d.id === districtId);
+  }
+
+  /** Kovų / sukimų sąrašai meniu ekranams – tik atrakintos vietovės. */
+  sections(p, types, { hideBetRows = false } = {}) {
+    return LOCATIONS.filter((l) => types.includes(l.type) && this.districtLock(p, getDistrict(l.district)) === null)
+      .map((loc) => {
+        const lock = this.locationLock(p, loc);
+        const opts = lock ? [] : this.options(p, loc).filter((o) => !(hideBetRows && o.betRow));
+        return { loc, lock, opts, more: loc.type === 'betArena' };
+      });
+  }
+
   mapView(p) {
-    return DISTRICTS.map((d) => ({
+    return this.visibleDistricts(p).map((d) => ({
       ...d,
       lock: this.districtLock(p, d),
-      locations: LOCATIONS.filter((l) => l.district === d.id).map((l) => ({ ...l, lock: this.locationLock(p, l) })),
+      locations: this.districtLock(p, d) ? [] : LOCATIONS.filter((l) => l.district === d.id).map((l) => ({ ...l, lock: this.locationLock(p, l) })),
     }));
   }
 
@@ -182,6 +203,7 @@ export class Game {
       const c = o.cost;
       if (lock) o.reason = lock;
       else if (active) o.reason = 'Pirma užbaik aktyvią kovą';
+      else if (p.jailedMs > 0) o.reason = `Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – sumokėk užstatą arba palauk`;
       else if (c.ap && p.ap < c.ap) o.reason = `Trūksta AP (${p.ap}/${c.ap})`;
       else if (c.cash && p.cash < c.cash) o.reason = `Trūksta $ (${p.cash}/${c.cash})`;
       else if (c.scrap && p.scrap < c.scrap) o.reason = `Trūksta Scrap (${p.scrap}/${c.scrap})`;
@@ -280,6 +302,8 @@ export class Game {
       key: `do:${a.id}`,
       group: a.legal ? 'Kontraktai' : 'Sukimai',
       label: a.name,
+      arrest: a.legal ? 0 : R.arrestChance(p.heat + a.heat.fail),
+      jailMin: R.JAIL.minutes(getDistrict(getLocation(a.location).district).tier),
       sub: `Rizika: ${a.risk}. Nesėkmė: ${a.fail.fine[1] ? `bauda $${a.fail.fine[0]}–${a.fail.fine[1]}` : ''}${a.fail.fine[1] && a.fail.hp[1] ? ', ' : ''}${a.fail.hp[1] ? `-${a.fail.hp[0]}–${a.fail.hp[1]} HP` : ''}, Heat ${fmtHeat(a.heat.fail)}%.${!a.legal && R.ambushChance(p.heat + a.heat.success) ? ' ⚠ 20% pasala!' : ''}`,
       cost: { ap: a.ap, heat: a.heat.success },
       gain: `$${a.reward.cash[0]}–${a.reward.cash[1]} · +${a.reward.rep} Rep${a.reward.scrap ? ` · ${a.reward.scrap[0]}–${a.reward.scrap[1]} Scrap` : ''}`,
@@ -310,6 +334,15 @@ export class Game {
     }
     this.event(p.user_id, msg);
     const raid = this.changeHeat(p, ok ? a.heat.success : a.heat.fail);
+    if (!ok && !raid && !a.legal && rng() < R.arrestChance(p.heat)) {
+      const tier = getDistrict(getLocation(a.location).district).tier;
+      const min = R.JAIL.minutes(tier);
+      p.jailed_until = this.now() + min * 60_000;
+      p.arrests += 1;
+      p.heat = Math.max(0, p.heat - R.JAIL.heatDrop);
+      this.event(p.user_id, `🚔 AREŠTAS! ${min} min. areštinėje. Heat -${R.JAIL.heatDrop}%.`);
+      return { msg: `${msg}. 🚔 AREŠTAS: ${min} min. areštinėje.`, ok, redirect: '/jail' };
+    }
     if (raid) return { msg: `${msg}. 🚨 REIDAS! -$${raid.lost}, AP = 0.`, ok };
     if (!a.legal && rng() < R.ambushChance(p.heat)) {
       const amb = AMBUSHERS[p.tier];
@@ -497,6 +530,23 @@ export class Game {
       for (const other of this.gearOf(userId)) if (other.def.slot === slot) this.db.prepare('UPDATE inventory SET equipped = 0 WHERE id = ?').run(other.id);
       this.db.prepare('UPDATE inventory SET equipped = ? WHERE id = ?').run(it.equipped ? 0 : 1, it.id);
       return { msg: it.equipped ? 'Nusiėmei.' : 'Užsidėjai.' };
+    });
+  }
+
+  jailInfo(p) {
+    if (p.jailedMs <= 0) return null;
+    return { minutes: Math.ceil(p.jailedMs / 60_000), bail: R.bailCost(p.tier, p.heat) };
+  }
+
+  bail(userId) {
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const j = this.jailInfo(p) ?? fail('Tu ne areštinėje');
+      this.pay(p, { cash: j.bail });
+      p.jailed_until = 0;
+      this.event(p.user_id, `Sumokėjai $${j.bail} užstatą ir išėjai į laisvę.`);
+      this.savePlayer(p);
+      return { msg: `Laisvas. Užstatas $${j.bail}.` };
     });
   }
 

@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS players (
   arena_collected_at INTEGER,
   velvet_stage       INTEGER NOT NULL DEFAULT 0,     -- 0 = serija neaktyvi, 1..3
   crowned            INTEGER NOT NULL DEFAULT 0,
+  jailed_until       INTEGER NOT NULL DEFAULT 0,     -- areštinė iki (ms), 0 = laisvas
+  arrests            INTEGER NOT NULL DEFAULT 0,
   wins               INTEGER NOT NULL DEFAULT 0,
   losses             INTEGER NOT NULL DEFAULT 0,
   debug              INTEGER NOT NULL DEFAULT 0,     -- AI debug kovos loge

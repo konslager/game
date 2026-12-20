@@ -71,7 +71,7 @@ Statinis turinys (`src/data`) DB nelaikomas – keičiamas kartu su kodu ir vali
 - **Status bar** (visada viršuje): ❤ HP, ⚡ AP, $, ★ Rep, 🔥 Heat %, rangas.
 - **5 mygtukų meniu** (apačioje): Žemėlapis · Kovos · Sukimai · Veikėjas · Misijos/Top.
 - **Breadcrumb + „← Atgal“** kiekviename ekrane: `Miestas › 1. Skersgatviai › Kiemų narvas › Kova`.
-- Užrakinti rajonai ir vietovės matomi su sąlyga („Reikia 300 Rep (turi 120) ir įveikti bosą „Geležinis““).
+- Matomi tik atrakinti rajonai ir **vienas kitas** – tik pavadinimas ir atrakinimo sąlyga (vietovės, priešai, sukimai neatskleidžiami); tolimesni Tier nerodomi visai. Pvz. („Reikia 300 Rep (turi 120) ir įveikti bosą „Geležinis““).
   Legalios vietovės užsidaro esant Heat ≥ 70%.
 
 | Tier | Rajonas | Atrakinimas | Vietovės |
@@ -93,6 +93,8 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 40–69% | -10% sukimų sėkmė, +25% gydymo kaina |
 | 70–99% | + legalios vietovės (Lombardas, Apsaugos biuras) uždarytos, 20% pasala po sukimo (priverstinė kova) |
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
+
+**Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
 
 Heat savaime krenta 1% / 3 min. AP +1 / 3 min (maks. 20). HP +1% / 2 min ne kovoje.
 

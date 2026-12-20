@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { Game } from '../src/game/game.js';
 import { createApp } from '../src/web/app.js';
-import { LOCATIONS, DISTRICTS } from '../src/data/locations.js';
+import { LOCATIONS } from '../src/data/locations.js';
 
 let server, base, cookie;
 const get = (path) => fetch(base + path, { headers: { cookie }, redirect: 'manual' });
@@ -33,15 +33,25 @@ test('5 meniu ekranai + status bar', async () => {
   }
 });
 
-test('visi rajonai ir 16 vietovių atsidaro; breadcrumb + Atgal; užrakintos rodo sąlygą', async () => {
-  for (const d of DISTRICTS) assert.equal((await get(`/d/${d.id}`)).status, 200);
-  for (const l of LOCATIONS) {
-    const r = await get(`/l/${l.id}`);
-    assert.equal(r.status, 200, l.id);
-    const html = await r.text();
-    assert.ok(html.includes('← Atgal') && html.includes('Miestas'), l.id);
-    if (l.district !== 't1') assert.ok(html.includes('🔒') && html.includes('Reikia'), `${l.id} turi rodyti užraktą`);
+test('Tier 1: savo vietovės atsidaro su breadcrumb; Tier 2 – tik sąlyga; Tier 3–4 – nerodomi', async () => {
+  for (const l of LOCATIONS.filter((x) => x.district === 't1')) {
+    const html = await (await get(`/l/${l.id}`)).text();
+    assert.ok(html.includes('← Atgal') && html.includes('Miestas') && html.includes(l.name), l.id);
   }
+  const t2 = await (await get('/d/t2')).text();
+  assert.ok(t2.includes('🔒') && t2.includes('Reikia'));
+  for (const l of LOCATIONS.filter((x) => x.district === 't2')) {
+    assert.ok(!t2.includes(l.name), `T2 puslapis neturi atskleisti ${l.name}`);
+    const r = await get(`/l/${l.id}`);
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('location'), '/d/t2');
+  }
+  for (const l of LOCATIONS.filter((x) => ['t3', 't4'].includes(x.district))) assert.equal((await get(`/l/${l.id}`)).status, 404, l.id);
+  assert.equal((await get('/d/t4')).status, 404);
+  const map = await (await get('/map')).text();
+  for (const name of ['Naktinis Centras', 'Sindikato', 'Klubas', 'Chop-Shop']) assert.ok(!map.includes(name), `žemėlapis neturi rodyti: ${name}`);
+  const fights = await (await get('/fights')).text();
+  assert.ok(!fights.includes('Rūdys') && !fights.includes('Velvet'));
 });
 
 test('vietovės mygtukai rodo kainą ir tikimybę', async () => {

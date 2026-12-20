@@ -24,7 +24,7 @@ function statusBar(p) {
     <div>★ <b>${p.rep}</b></div>
     <div class="heat-${p.heatLevel.id}">🔥 <b>${p.heat}%</b></div>
     <div class="mute">${esc(p.rank)}</div>
-  </div></div>`;
+  </div>${p.jailedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/jail" style="color:var(--red)">🚔 Areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – užstatas →</a></div>` : ''}</div>`;
 }
 
 function crumbsHtml(crumbs) {
@@ -72,25 +72,23 @@ function locRow(l) {
 
 export function mapPage({ p, map, flash, events, battle }) {
   const body = `
+    ${p.jailedMs > 0 ? `<a class="loc" href="/jail" style="border-color:var(--red)"><span>🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</span><span>›</span></a>` : ''}
     ${battle ? `<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk į areną</span><span>›</span></a>` : ''}
     ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
     <h1>Miestas</h1>
     ${map.map((d) => `<div class="card ${d.lock ? 'locked' : ''}">
       <div class="t"><a href="/d/${d.id}"><b>${d.tier}. ${esc(d.name)}</b></a><span class="mute">Tier ${d.tier} · ${esc(d.short)}</span></div>
-      <div class="mute">${esc(d.blurb)}</div>
-      ${d.lock ? `<div class="lock">🔒 ${esc(d.lock)}</div>` : ''}
-      ${d.lock
-        ? `<div class="chips">${d.locations.map((l) => `<a class="chip" href="/l/${l.id}">🔒 ${l.icon} ${esc(l.name)}</a>`).join('')}</div>`
-        : `<div class="list">${d.locations.map(locRow).join('')}</div>`}</div>`).join('')}
+      ${d.lock ? `<div class="lock">🔒 ${esc(d.lock)}</div>` : `<div class="mute">${esc(d.blurb)}</div>`}
+      ${d.lock ? '' : `<div class="list">${d.locations.map(locRow).join('')}</div>`}</div>`).join('')}
     <h2>Naujienos</h2>
     <div class="card log">${events.map((e) => `<div class="turn">${esc(e.text)}</div>`).join('') || '<span class="mute">Tylu.</span>'}</div>`;
   return layout({ title: 'Žemėlapis', body, p, active: 'map', crumbs: breadcrumb(null), flash });
 }
 
 export function districtPage({ p, d, flash }) {
-  const body = `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div>
-    ${d.lock ? `<div class="card"><div class="lock">🔒 ${esc(d.lock)}</div><div class="mute">Vietoves matai, bet įeiti dar negali.</div></div>` : ''}
-    <div class="list">${d.locations.map(locRow).join('')}</div>`;
+  const body = d.lock
+    ? `<h1>🔒 ${d.tier}. ${esc(d.name)}</h1><div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div>`
+    : `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div><div class="list">${d.locations.map(locRow).join('')}</div>`;
   return layout({ title: d.name, body, p, active: 'map', crumbs: breadcrumb(d.id), flash });
 }
 
@@ -103,6 +101,7 @@ export function optionCard(o, locId, ret = '') {
   if (c.scrap) chips.push(`<span class="chip scrap">⚙ ${c.scrap} Scrap</span>`);
   if (c.heat) chips.push(`<span class="chip ${c.heat > 0 ? 'heat-up' : 'heat-down'}">🔥 ${c.heat > 0 ? '+' : ''}${c.heat}%</span>`);
   if (o.chance != null) chips.push(`<span class="chip ${o.chance >= 0.7 ? 'ch-hi' : o.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">${o.fight ? 'laimėjimas ~' : 'sėkmė '}${pct(o.chance)}</span>`);
+  if (o.arrest) chips.push(`<span class="chip ch-lo">🚔 nesėkmės atveju areštas ${pct(o.arrest)} (${o.jailMin} min.)</span>`);
   if (o.gain) chips.push(`<span class="chip gain">→ ${esc(o.gain)}</span>`);
   return `<div class="opt"><form method="post" action="/l/${locId}/do">
     <input type="hidden" name="key" value="${esc(o.key)}">${ret ? `<input type="hidden" name="ret" value="${esc(ret)}">` : ''}
@@ -194,7 +193,7 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
 
 // ── Veikėjas ──
 export function charPage({ p, gear, consumables, flash }) {
-  const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L</div>
+  const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
     <h2>Statai</h2><div class="card grid2">
       ${Object.entries(TRAIN_STATS).map(([k, l]) => `<div>${l}: <b>${p[k]}</b></div>`).join('')}
       <div>MaxHP: <b>${p.maxHp}</b></div><div>WeaponBonus: <b>${p.weaponBonus}</b></div>
@@ -219,4 +218,15 @@ export function missionsPage({ p, missions, ranking, flash }) {
     <h2>Miesto Top</h2><div class="card"><table><tr><th>#</th><th>Vardas</th><th>Rangas</th><th>Rep</th><th>W</th></tr>
     ${ranking.map((r) => `<tr style="${r.user_id === p.user_id ? 'color:var(--acc)' : ''}"><td>${r.pos}</td><td>${r.crowned ? '👑 ' : ''}${esc(r.username)}</td><td>${esc(r.rank)}</td><td>${r.rep}</td><td>${r.wins}</td></tr>`).join('')}</table></div>`;
   return layout({ title: 'Misijos/Top', body, p, active: 'missions', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Misijos/Top', href: '/missions' }], flash });
+}
+
+// ── Areštinė ──
+export function jailPage({ p, jail, flash }) {
+  const body = jail
+    ? `<h1>🚔 Areštinė</h1><div class="card">Liko: <b>${jail.minutes} min.</b><div class="mute">Kol sėdi, vietovių veiksmai užblokuoti. Laikas eina ir tau neprisijungus.</div></div>
+      <div class="opt"><form method="post" action="/jail/bail"><div class="hd"><span><b>Sumokėti užstatą</b><div class="mute">Išeini iš karto.</div></span>
+      <button ${p.cash < jail.bail ? 'disabled' : ''}>Mokėti</button></div><div class="chips"><span class="chip cash">$ ${jail.bail}</span></div>
+      ${p.cash < jail.bail ? `<div class="reason">Trūksta $ (${p.cash}/${jail.bail})</div>` : ''}</form></div>`
+    : '<h1>🚔 Areštinė</h1><div class="card mute">Tu laisvas. Kol kas.</div>';
+  return layout({ title: 'Areštinė', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Areštinė', href: '/jail' }], flash });
 }

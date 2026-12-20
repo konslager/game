@@ -2,7 +2,7 @@
 // Nuorodos ir formos perimamos, views.js HTML įdedamas į puslapį.
 import { initSql, openBrowserDb } from './db.js';
 import { Game, GameError } from '../src/game/game.js';
-import { LOCATIONS, getLocation } from '../src/data/locations.js';
+import { getDistrict, getLocation } from '../src/data/locations.js';
 import * as V from '../src/web/views.js';
 import schema from './schema.js';
 
@@ -60,7 +60,8 @@ function view(route) {
     }
     case 'l': {
       const loc = getLocation(b);
-      if (!loc) return notFound(p, 'Tokios vietovės nėra');
+      if (!loc || !game.isVisible(p, loc.district)) return notFound(p, 'Tokios vietovės nėra');
+      if (game.districtLock(p, getDistrict(loc.district))) return view(`/d/${loc.district}`);
       const lock = game.locationLock(p, loc);
       const extra = {
         bank: `<div class="card">Banke: <b>$${p.bank}</b> · grynieji: <b>$${p.cash}</b></div>`,
@@ -72,20 +73,14 @@ function view(route) {
       return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra });
     }
     case 'fights': {
-      const sections = LOCATIONS.filter((l) => /arena/i.test(l.type) && l.type !== 'ownArena').map((loc) => {
-        const lock = game.locationLock(p, loc);
-        return { loc, lock, opts: lock ? [] : game.options(p, loc).filter((o) => !o.betRow), more: loc.type === 'betArena' };
-      });
+      const sections = game.sections(p, ['arena', 'betArena', 'survivalArena', 'championArena'], { hideBetRows: true });
       const active = game.activeBattleRow(userId);
       return V.hubListPage({ p, title: 'Kovos', active: 'fights', sections, flash,
         intro: active ? '<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk</span><span>›</span></a>'
           : '<div class="mute">Laimėjimo tikimybė – greita simuliacija pagal tavo dabartinius status (pilnu HP).</div>' });
     }
     case 'hustles': {
-      const sections = LOCATIONS.filter((l) => ['hustle', 'contracts', 'council'].includes(l.type)).map((loc) => {
-        const lock = game.locationLock(p, loc);
-        return { loc, lock, opts: lock ? [] : game.options(p, loc) };
-      });
+      const sections = game.sections(p, ['hustle', 'contracts', 'council']);
       return V.hubListPage({ p, title: 'Sukimai', active: 'hustles', sections, flash,
         intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>` });
     }
@@ -93,6 +88,8 @@ function view(route) {
       return V.charPage({ p, gear: game.gearOf(userId), consumables: game.consumablesOf(userId), flash }).replace(
         '<form method="post" action="/logout"><button class="ghost">Atsijungti</button></form>',
         '<form method="post" action="/logout"><button class="ghost">Keisti veikėją</button></form><form method="post" action="/reset"><button class="ghost">Ištrinti progresą</button></form>');
+    case 'jail':
+      return V.jailPage({ p, jail: game.jailInfo(p), flash });
     case 'missions':
       return V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), flash });
     case 'battle': {
@@ -118,6 +115,7 @@ function action(route, body) {
     case '/logout': userId = null; store.del(KEY_USER); return ['/', {}];
     case '/continue': userId = Number(body.id); store.set(KEY_USER, String(userId)); return ['/map', {}];
     case '/reset': return confirmReset();
+    case '/jail/bail': return ['/map', { m: game.bail(userId).msg }];
     case '/char/equip': return ['/char', { m: game.equip(userId, Number(body.id)).msg }];
     case '/char/debug': game.toggleDebug(userId); return ['/char', {}];
     case '/missions/claim': return ['/missions', { m: game.claimMission(userId, String(body.id)).msg }];

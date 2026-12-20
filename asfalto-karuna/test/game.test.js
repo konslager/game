@@ -30,12 +30,58 @@ test('duomenų modelis: 4 rajonai × 4 vietovės, unikalūs id, breadcrumb', () 
   assert.deepEqual(breadcrumb('kiemu-narvas').map((c) => c.label), ['Miestas', '1. Skersgatviai', 'Kiemų narvas']);
 });
 
-test('naujas žaidėjas: Tier 1 atrakintas, kiti užrakinti su aiškia sąlyga', () => {
+test('Tier 1 žaidėjas mato tik savo rajoną + kito rajono pavadinimą ir sąlygą; Tier 3–4 nerodomi', () => {
   const { game, p } = setup();
   const map = game.mapView(p());
+  assert.deepEqual(map.map((d) => d.id), ['t1', 't2']);
   assert.equal(map[0].lock, null);
+  assert.equal(map[0].locations.length, 4);
   assert.match(map[1].lock, /300 Rep.*Geležinis/);
-  assert.ok(map[3].locations.every((l) => l.lock));
+  assert.deepEqual(map[1].locations, [], 'užrakinto rajono vietovės neatskleidžiamos');
+  assert.equal(game.isVisible(p(), 't3'), false);
+  const fights = game.sections(p(), ['arena', 'betArena', 'survivalArena', 'championArena']);
+  assert.deepEqual(fights.map((x) => x.loc.id), ['kiemu-narvas']);
+  assert.deepEqual(game.sections(p(), ['hustle', 'contracts', 'council']).map((x) => x.loc.id), ['kiosku-taskas']);
+});
+
+test('atrakinus Tier 2 – matomas Tier 3 pavadinimas su sąlyga, Tier 4 – ne', () => {
+  const { game, set } = setup();
+  const p = set({ rep: 400, bosses: ['gelezinis'] });
+  assert.deepEqual(game.mapView(p).map((d) => d.id), ['t1', 't2', 't3']);
+});
+
+test('areštas: nepavykęs nelegalus sukimas gali baigtis areštinėje; veiksmai blokuojami; užstatas išlaisvina', () => {
+  let arrested = null;
+  for (let s = 1; s <= 60 && !arrested; s++) {
+    const t = setup(s);
+    t.set({ heat: 60, ap: 20, cash: 2000 });
+    const r = t.game.perform(t.id, 'kiosku-taskas', 'do:telefonai');
+    if (r.redirect === '/jail') arrested = t;
+  }
+  assert.ok(arrested, 'per 60 bandymų turėjo įvykti areštas');
+  const { game, id, advance } = arrested;
+  let p = game.getPlayer(id);
+  assert.equal(p.arrests, 1);
+  assert.ok(p.jailedMs > 0);
+  assert.ok(game.options(p, LOCATIONS.find((l) => l.id === 'kiosku-taskas')).every((o) => o.disabled && /areštinėje/.test(o.reason)));
+  const { bail } = game.jailInfo(p);
+  const cash = p.cash;
+  game.bail(id);
+  p = game.getPlayer(id);
+  assert.equal(p.jailedMs, 0);
+  assert.equal(p.cash, cash - bail);
+  assert.ok(advance);
+});
+
+test('areštas baigiasi savaime praėjus laikui; tikimybė rodoma prie mygtuko', () => {
+  const { game, id, set, advance } = setup();
+  set({ jailed_until: Date.UTC(2026, 11, 20, 12) + 5 * 60_000, heat: 40 });
+  assert.ok(game.getPlayer(id).jailedMs > 0);
+  advance(5 * 60_000 + 1);
+  const p = game.getPlayer(id);
+  assert.equal(p.jailedMs, 0);
+  const o = opt(game, p, 'kiosku-taskas', 'do:telefonai');
+  assert.equal(Math.round(o.arrest * 100), Math.round(R.arrestChance(p.heat + 14) * 100));
 });
 
 test('rajono atrakinimas: reikia ir Rep, ir įveikto boso', () => {
