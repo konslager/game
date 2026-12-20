@@ -39,6 +39,24 @@ export const arrestChance = (heat) => Math.min(0.6, 0.1 + heat / 200);   // 10% 
 export const JAIL = { minutes: (tier) => 5 * tier, heatDrop: 20 };      // T1 5 min … T4 20 min, Heat -20
 export const bailCost = (tier, heat) => 100 * tier + 5 * heat;
 
+// Gaujos ir teritorijos
+export const GANG = {
+  foundLevel: 3, foundCost: 300,
+  maxMembers: (level) => 3 + Math.floor(level / 2),
+  memberPower: (level) => 5 + level,                                  // vieno kovotojo galia
+  recruitCost: (members) => ({ ap: 2, cash: Math.round(60 * 1.3 ** members) }),
+  upkeep: 4,                                                          // $/val. už kovotoją
+  attackAp: 4, attackHeat: 15, minPowerShare: 0.5,                    // pulti galima nuo 50% kvartalo gynybos
+  soften: (power, def) => Math.max(0, Math.min(0.2, (power / def - 0.5) * 0.1)), // -iki 20% smogiko HP
+  captureRep: (tier) => 30 * tier,
+  maxAccrualH: 12,
+  attackEveryH: [4, 8],                                               // varžovų kontrataka kas 4–8 val.
+  fortMax: 3, fortCost: (t, fort) => Math.round(t.income * 4 * (fort + 1)), fortDefense: 0.25,
+  holdChance: (defPower, def) => Math.max(0.1, Math.min(0.95, defPower / (defPower + def * 0.8))),
+  holdRep: (tier) => 5 * tier,
+  districtBonus: { income: 0.1, hustle: 0.05 },                       // visi 3 rajono kvartalai – tavo
+};
+
 // Planuoti apiplėšimai
 export const HEIST = {
   agiBonus: 0.005,                                             // +0.5% patikrinimui už AGI tašką

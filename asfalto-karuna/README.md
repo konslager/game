@@ -39,6 +39,7 @@ asfalto-karuna/
 │  ├─ data/                   ← statinis turinys (versijuojamas su kodu)
 │  │  ├─ locations.js         Miestas → 4 rajonai → 16 vietovių, breadcrumb
 │  │  ├─ enemies.js           15 priešų + 4 pasalos + apiplėšimų apsauga/policija
+│  │  ├─ gangs.js             4 varžovų gaujos, 12 teritorijų (po 3 rajone)
 │  │  ├─ npcs.js              16 NPC (po vieną vietovėje): replikos, patarimai, užduotys, nauda
 │  │  ├─ heists.js            4 planuoti apiplėšimai (po vieną Tier)
 │  │  ├─ activities.js        sukimai, kontraktai, įtakos veiklos
@@ -64,6 +65,8 @@ asfalto-karuna/
 | `consumables` | kovos daiktų kiekiai |
 | `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
+| `gangs` | žaidėjo gauja: pavadinimas, kovotojai, išlaikymo laikas |
+| `player_territories` | užimti kvartalai: įtvirtinimas, duoklės ir kitos kontratakos laikai |
 | `npc_rel` | NPC pažintis (pasitikėjimas), užduočių grandinės etapas ir progresas, paskutinis pokalbis |
 | `player_heists` | apiplėšimų pasiruošimas (JSON), eigos etapas (-1 = nevyksta), atvėsimas |
 | `events` | naujienų srautas žemėlapyje |
@@ -109,6 +112,18 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
 
 **Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
+
+## Gaujos ir teritorijos (`src/data/gangs.js`)
+
+Žemėlapis → „🏴 Gauja“ (`/g`), rajono puslapyje – jo kvartalai (`/t/:id`). Matomi tik atrakintų rajonų kvartalai.
+
+- **Įkūrimas**: nuo 3 lygio, $300, pats pasirenki pavadinimą. Pradžioje – 1 kovotojas.
+- **Kovotojai**: verbavimas 2 AP + `60·1.3^n` $, maks. `3 + lygis/2`, išlaikymas $4/val. kiekvienam. **Galia** = kovotojai × (5 + lygis).
+- **Varžovai**: Kiemų vilkai (T1), Dokų žiurkės (T2), Neoninės gyvatės (T3), Sindikatas (T4) – po 3 kvartalus su gynyba (16–300) ir pajamomis ($30–1000/val.).
+- **Puolimas**: 4 AP, Heat +15%, reikia galios ≥ 50% kvartalo gynybos. Kova su gaujos smogiku (tas pats variklis ir AI); gauja prieš kovą nuslopina iki 20% jo HP. Laimėjus – kvartalas tavo, +30·Tier Rep; pralaimėjus – žūsta kovotojas.
+- **Duoklė**: pajamos kaupiasi iki 12 val., surenkamos gaujos ekrane minus išlaikymas.
+- **Kontratakos** kas 4–8 val. (apdorojamos tingiai): atmušimo šansas `gynybinė galia / (gynybinė galia + 0.8·gynyba)` (10–95%), gynybinė galia = gaujos galia + įtvirtinimai (po +25% gynybos, maks. 3). Atmušus +Rep, neatmušus – kvartalas prarandamas ir žūsta kovotojas.
+- **Visas rajonas tavo**: +10% pajamų ir +5% sukimų sėkmė tame rajone.
 
 ## NPC (`src/data/npcs.js`)
 
@@ -213,6 +228,7 @@ Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai 
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `gangs.test.js` – įkūrimas, verbavimas, galios riba, nuslopinimas, užėmimas/pralaimėjimas, duoklė ir išlaikymas, kontratakos, įtvirtinimai, rajono kontrolė.
 - `npcs.test.js` – duomenys, matomumas, replikos pagal būseną, pokalbio limitai, užduočių eiga, „atnešk“, perk'ai.
 - `heists.test.js` – pasiruošimas, etapai, signalizacija, grobis, žlugimas + areštas, etapo praleidimas, atvėsimas, vienas vienu metu.
 - `web.test.js` – registracija, 5 meniu, visi 16 vietovių ekranai su breadcrumb, kova per HTTP.

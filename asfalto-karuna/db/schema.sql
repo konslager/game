@@ -109,6 +109,23 @@ CREATE TABLE IF NOT EXISTS npc_rel (
   PRIMARY KEY (user_id, npc_id)
 );
 
+-- Žaidėjo gauja (viena) ir užimtos teritorijos (eilutė = valdoma)
+CREATE TABLE IF NOT EXISTS gangs (
+  user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT    NOT NULL,
+  members       INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  upkeep_at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS player_territories (
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  territory_id    TEXT    NOT NULL,
+  fort            INTEGER NOT NULL DEFAULT 0,
+  collected_at    INTEGER NOT NULL,
+  next_attack_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, territory_id)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

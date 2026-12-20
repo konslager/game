@@ -5,6 +5,7 @@ import { Game, GameError } from '../src/game/game.js';
 import { getDistrict, getLocation } from '../src/data/locations.js';
 import { getHeist } from '../src/data/heists.js';
 import { getNpc, npcAt } from '../src/data/npcs.js';
+import { getTerritory, territoriesIn, getRivalGang } from '../src/data/gangs.js';
 import * as V from '../src/web/views.js';
 import schema from './schema.js';
 
@@ -55,10 +56,10 @@ function view(route) {
   const [, a, b] = route.split('/');
   switch (a) {
     case '': case 'map':
-      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId) });
+      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId), gang: game.gangBanner(p) });
     case 'd': {
       const d = game.mapView(p).find((x) => x.id === b);
-      return d ? V.districtPage({ p, d, flash }) : notFound(p, 'Tokio rajono nėra');
+      return d ? V.districtPage({ p, d, flash, turf: d.lock ? [] : game.turfOf(p, d.id) }) : notFound(p, 'Tokio rajono nėra');
     }
     case 'l': {
       const loc = getLocation(b);
@@ -77,6 +78,13 @@ function view(route) {
     const npc = npcAt(loc.id);
     const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
       return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
+    }
+    case 'g':
+      return V.gangPage({ p, v: game.gangView(p), flash });
+    case 't': {
+      const t = getTerritory(b);
+      if (!t || !game.territoryVisible(p, t)) return notFound(p, 'Tokios teritorijos nėra');
+      return V.territoryPage({ p, v: game.territoryView(p, t), flash });
     }
     case 'n': {
       const n = getNpc(b);
@@ -125,6 +133,11 @@ function action(route, body) {
     const r = game.perform(userId, m[1], String(body.key ?? ''));
     return [r.redirect ?? body.ret ?? `/l/${m[1]}`, { m: r.msg }];
   }
+  const tm = route.match(/^\/t\/([^/]+)\/do$/);
+  if (tm) {
+    const r = game.territoryPerform(userId, tm[1], String(body.key ?? ''));
+    return [r.redirect ?? `/t/${tm[1]}`, { m: r.msg }];
+  }
   const nm = route.match(/^\/n\/([^/]+)\/do$/);
   if (nm) {
     const r = game.npcPerform(userId, nm[1], String(body.key ?? ''));
@@ -141,6 +154,8 @@ function action(route, body) {
     case '/logout': userId = null; store.del(KEY_USER); return ['/', {}];
     case '/continue': userId = Number(body.id); store.set(KEY_USER, String(userId)); return ['/map', {}];
     case '/reset': return confirmReset();
+    case '/g/found': return ['/g', { m: game.foundGang(userId, body.name).msg }];
+    case '/g/do': return ['/g', { m: game.gangPerform(userId, String(body.key ?? '')).msg }];
     case '/jail/bail': return ['/map', { m: game.bail(userId).msg }];
     case '/char/equip': return ['/char', { m: game.equip(userId, Number(body.id)).msg }];
     case '/char/stat': return ['/char', { m: game.spendStatPoint(userId, String(body.stat)).msg }];
@@ -176,7 +191,7 @@ function submit(route, body) {
   } catch (e) {
     if (!(e instanceof GameError) && !/ištvermės|baigta|panaudojai|Nežinomas veiksmas/.test(e.message)) console.error(e);
     try { db.exec('ROLLBACK'); } catch { /* jau atšaukta */ }
-    go(body.ret ?? (/^\/[lhn]\//.test(route) ? route.replace(/\/do$/, '') : path), { e: e.message });
+    go(body.ret ?? (/^\/[lhnt]\//.test(route) || route.startsWith('/g/') ? route.replace(/\/do$/, '') : path), { e: e.message });
   }
 }
 

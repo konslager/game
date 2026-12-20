@@ -68,5 +68,17 @@ export const HEIST_ENEMIES = [
       ai: { aggression: 0.8, caution: 0.35, healPriority: 0.3, randomness: 0.25 }, reward: { cash: 0, rep: 50 }, blurb: 'Šįkart rimtai.' }),
 ];
 
-export const getEnemy = (id) => ENEMIES.find((e) => e.id === id) ?? Object.values(AMBUSHERS).find((e) => e.id === id) ?? HEIST_ENEMIES.find((e) => e.id === id);
+// Varžovų gaujų smogikai (teritorijų užėmimas). HP dar dauginamas pagal kvartalą ir mažinamas tavo gaujos.
+export const GANG_ENEMIES = [
+  E({ id: 'vilku-vadas', tier: 1, name: 'Vilkų vadas', maxHp: 90, weaponBonus: 8, str: 12, def: 5, agi: 4,
+      ai: { aggression: 0.6, caution: 0.5, healPriority: 0.45, randomness: 0.25 }, reward: { cash: 30, rep: 15 }, blurb: 'Kiemų vilkų smogikas.' }),
+  E({ id: 'ziurkiu-kirvis', tier: 2, name: 'Žiurkių Kirvis', maxHp: 165, weaponBonus: 11, str: 15, def: 11, traits: ['brawler'],
+      ai: { aggression: 0.65, caution: 0.5, healPriority: 0.4, randomness: 0.25 }, reward: { cash: 80, rep: 35 }, blurb: 'Dokų žiurkių smogikas.' }),
+  E({ id: 'gyvaciu-geluonis', tier: 3, name: 'Gyvačių Geluonis', maxHp: 200, weaponBonus: 13, str: 23, def: 14, agi: 16, traits: ['bleeder'],
+      ai: { aggression: 0.75, caution: 0.4, healPriority: 0.35, randomness: 0.25 }, reward: { cash: 200, rep: 60 }, blurb: 'Neoninių gyvačių smogikas.' }),
+  E({ id: 'sindikato-rankos', tier: 4, name: 'Sindikato Rankos', maxHp: 260, weaponBonus: 13, str: 28, def: 22, agi: 18, traits: ['spiked'],
+      ai: { aggression: 0.6, caution: 0.6, healPriority: 0.5, randomness: 0.2 }, reward: { cash: 500, rep: 100 }, blurb: 'Sindikato smogikas.' }),
+];
+
+export const getEnemy = (id) => ENEMIES.find((e) => e.id === id) ?? Object.values(AMBUSHERS).find((e) => e.id === id) ?? HEIST_ENEMIES.find((e) => e.id === id) ?? GANG_ENEMIES.find((e) => e.id === id);
 export const enemiesAt = (locationId) => ENEMIES.filter((e) => e.arena === locationId);

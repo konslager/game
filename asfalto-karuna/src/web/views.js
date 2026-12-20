@@ -76,13 +76,14 @@ function locRow(l) {
     : `<a class="loc" href="/l/${l.id}"><span>${l.icon} ${esc(l.name)}<div class="mute">${esc(l.blurb)}</div></span><span>›</span></a>`;
 }
 
-export function mapPage({ p, map, flash, events, battle, heist = null }) {
+export function mapPage({ p, map, flash, events, battle, heist = null, gang = null }) {
   const body = `
     ${p.jailedMs > 0 ? `<a class="loc" href="/jail" style="border-color:var(--red)"><span>🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</span><span>›</span></a>` : ''}
     ${battle ? `<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk į areną</span><span>›</span></a>` : ''}
     ${heist ? `<a class="loc" href="/h/${heist.id}" style="border-color:var(--acc)"><span>🎯 Vyksta apiplėšimas: ${esc(heist.name)}</span><span>›</span></a>` : ''}
     ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
     ${hpRegenNote(p)}
+    <a class="loc" href="/g"><span>🏴 ${gang ? `<b>${esc(gang.gang.name)}</b> <span class="mute">· ${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · duoklė $${gang.pending}` : ''}</span>` : 'Gauja ir teritorijos'}</span><span>›</span></a>
     <h1>Miestas</h1>
     ${map.map((d) => `<div class="card ${d.lock ? 'locked' : ''}">
       <div class="t"><a href="/d/${d.id}"><b>${d.tier}. ${esc(d.name)}</b></a><span class="mute">Tier ${d.tier} · ${esc(d.short)}</span></div>
@@ -93,10 +94,11 @@ export function mapPage({ p, map, flash, events, battle, heist = null }) {
   return layout({ title: 'Žemėlapis', body, p, active: 'map', crumbs: breadcrumb(null), flash });
 }
 
-export function districtPage({ p, d, flash }) {
+export function districtPage({ p, d, flash, turf = [] }) {
   const body = d.lock
     ? `<h1>🔒 ${d.tier}. ${esc(d.name)}</h1><div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div>`
-    : `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div><div class="list">${d.locations.map(locRow).join('')}</div>`;
+    : `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div><div class="list">${d.locations.map(locRow).join('')}</div>
+      ${turf.length ? `<h2>🏴 Teritorijos</h2>${turfRows(turf)}` : ''}`;
   return layout({ title: d.name, body, p, active: 'map', crumbs: breadcrumb(d.id), flash });
 }
 
@@ -145,6 +147,49 @@ export function hubListPage({ p, title, active, sections, flash, intro = '' }) {
       ${s.lock ? `<div class="lock">🔒 ${esc(s.lock)}</div>` : s.opts.map((o) => optionCard(o, s.loc.id, `/${active}`)).join('')}
       ${s.more ? `<a href="/l/${s.loc.id}" class="mute">Daugiau →</a>` : ''}</div>`).join('')}`;
   return layout({ title, body, p, active, crumbs: [{ label: 'Miestas', href: '/map' }, { label: title, href: `/${active}` }], flash });
+}
+
+// ── Gaujos ir teritorijos ──
+function turfRows(list) {
+  return `<div class="list">${list.map(({ t, row, rival }) => `<a class="loc" href="/t/${t.id}" style="border-left:4px solid ${row ? 'var(--grn)' : rival.color}">
+    <span><b>${esc(t.name)}</b> <span class="mute">· ${row ? `tavo${row.fort ? ` · 🧱${row.fort}` : ''}` : esc(rival.name)}</span>
+    <div class="mute">gynyba ${t.defense} · $${t.income}/val.</div></span><span>›</span></a>`).join('')}</div>`;
+}
+
+export function gangPage({ p, v, flash }) {
+  const g = v.gang;
+  const byDistrict = new Map();
+  for (const x of v.territories) {
+    if (!byDistrict.has(x.t.district)) byDistrict.set(x.t.district, []);
+    byDistrict.get(x.t.district).push(x);
+  }
+  const turf = [...byDistrict].map(([d, list]) => `<h2>${getDistrict(d).tier}. ${esc(getDistrict(d).name)} <span class="mute">${list.filter((x) => x.row).length}/${list.length}</span></h2>${turfRows(list)}`).join('');
+  const body = g
+    ? `<h1>🏴 ${esc(g.name)}</h1>
+      <div class="card grid2"><div>Kovotojai: <b>${g.members}/${v.maxMembers}</b></div><div>Galia: <b>${v.power}</b></div>
+        <div>Teritorijos: <b>${v.territories.filter((x) => x.row).length}</b></div><div>Išlaikymas: <b>$${g.members * 4}/val.</b></div></div>
+      <div class="mute">Galia = kovotojai × (5 + tavo lygis). Ji leidžia pulti stipresnius kvartalus, prieš kovą nuslopina smogiką (iki -20% HP) ir gina teritorijas nuo kontratakų (kas 4–8 val.).</div>
+      ${groupOptions(v.options, 'gang', '', '/g/do')}${turf}`
+    : `<h1>🏴 Gauja</h1><div class="mute">Be gaujos teritorijų neužimsi. Kvartalus valdo varžovai – kiekvienas neša pajamas tam, kas jį laiko.</div>
+      <div class="card"><form method="post" action="/g/found">
+        <div>Įkūrimas: <b>$${v.found.cost}</b>, nuo <b>${v.found.level}</b> lygio${p.level < v.found.level ? ` <span class="reason">(tu – ${p.level})</span>` : ''}</div>
+        <input name="name" placeholder="Gaujos pavadinimas" required minlength="3" maxlength="20" autocomplete="off">
+        <button ${p.level < v.found.level || p.cash < v.found.cost ? 'disabled' : ''}>Įkurti gaują</button></form></div>${turf}`;
+  return layout({ title: 'Gauja', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Gauja', href: '/g' }], flash });
+}
+
+export function territoryPage({ p, v, flash }) {
+  const { t, rival, row } = v;
+  const d = getDistrict(t.district);
+  const body = `<h1>🏴 ${esc(t.name)}</h1><div class="mute">${d.tier}. ${esc(d.name)} · ${row ? '<span style="color:var(--grn)">tavo teritorija</span>' : `valdo <b style="color:${rival.color}">${esc(rival.name)}</b>`}</div>
+    <div class="card grid2"><div>Gynyba: <b>${t.defense}</b></div><div>Pajamos: <b>$${t.income}/val.</b></div>
+      <div>Tavo galia: <b>${v.power}</b></div><div>${row ? `Įtvirtinimas: <b>${row.fort}/3</b>` : `Smogikas: <b>${esc(v.enemy.name)}</b>`}</div></div>
+    ${row ? `<div class="card">🛡 Kita kontrataka po ~${Math.ceil(v.nextAttackMs / 60_000)} min. · atmušimo šansas <b>${pct(v.hold)}</b>
+      <div class="mute">Neatmušus – teritorija prarandama ir žūsta kovotojas. Galia ir įtvirtinimai didina šansą.</div></div>`
+      : `<div class="card mute">Užėmus: +${30 * rival.tier} Rep, pajamos kas valandą (rinkti „Gaujos“ ekrane), bet ${esc(rival.name)} bandys atsiimti.</div>`}
+    ${v.controlled ? '<div class="card" style="border-color:var(--acc)">👑 Visas rajonas tavo: +10% pajamų, +5% sukimų sėkmė šiame rajone.</div>' : ''}
+    ${groupOptions(v.options, t.id, '', `/t/${t.id}/do`)}`;
+  return layout({ title: t.name, body, p, active: 'map', crumbs: [...breadcrumb(t.district), { label: t.name, href: `/t/${t.id}` }], flash });
 }
 
 // ── NPC ──
@@ -235,10 +280,11 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
   const crumbs = arena ? [...breadcrumb(arena.id), { label: 'Kova', href: '/battle' }] : [{ label: 'Miestas', href: '/map' }, { label: 'Kova', href: '/battle' }];
   const active = battle.status === 'active';
   const acts = getAvailableActions(battle, battle.player);
-  const modeTxt = { bet: `statymas $${battle.meta.bet ?? 0}`, velvet: `Velvet serija ${battle.meta.stage}/3`, ambush: 'PASALA – bėgti negalima', boss: 'BOSO KOVA', arena: 'arena', heist: `🎯 apiplėšimas: ${battle.meta.heistName ?? ''}${battle.meta.alarm ? ' · signalizacija' : ''}` }[battle.meta.mode] ?? '';
+  const modeTxt = { bet: `statymas $${battle.meta.bet ?? 0}`, velvet: `Velvet serija ${battle.meta.stage}/3`, ambush: 'PASALA – bėgti negalima', boss: 'BOSO KOVA', arena: 'arena', heist: `🎯 apiplėšimas: ${battle.meta.heistName ?? ''}${battle.meta.alarm ? ' · signalizacija' : ''}`, territory: `🏴 teritorija: ${battle.meta.territoryName ?? ''}` }[battle.meta.mode] ?? '';
   const result = !active ? `<div class="card" style="border-color:${battle.status === 'won' ? 'var(--grn)' : 'var(--red)'}">
       <b>${{ won: '🏆 PERGALĖ', lost: '💀 PRALAIMĖJIMAS', draw: '🤝 LYGIOSIOS' }[battle.status]}</b><div>${esc(battle.result ?? '')}</div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.velvet_stage ? '<a class="btn" href="/l/velvet">Kita Velvet kova →</a>' : ''}
+      ${battle.meta.mode === 'territory' ? `<a class="btn" href="/t/${esc(battle.meta.territoryId)}">Į teritoriją →</a>` : ''}
       ${battle.meta.mode === 'heist' ? `<a class="btn" href="/h/${esc(battle.meta.heistId)}">${battle.status === 'won' ? 'Tęsti apiplėšimą →' : 'Į apiplėšimo planą'}</a>` : ''}
       ${arena ? `<a class="btn" href="/l/${arena.id}">Atgal į ${esc(arena.name)}</a>` : ''}<a class="btn" style="background:var(--card2);color:var(--txt)" href="/map">Žemėlapis</a></div></div>` : '';
   const body = `<h1>⚔ ${esc(battle.player.name)} vs ${esc(battle.enemy.name)}</h1>

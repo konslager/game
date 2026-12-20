@@ -100,3 +100,16 @@ test('NPC: vietovėje yra žmogus, jo puslapis atsidaro; aukštesnio Tier – 40
   assert.match(html, /action="\/n\/ruta\/do"/);
   for (const id of ['lola', 'greta', 'klemensas', 'nera']) assert.equal((await get(`/n/${id}`)).status, 404, id);
 });
+
+test('gauja ir teritorijos: puslapiai, T1 teritorijos rajone, aukštesnių – 404', async () => {
+  const g = await (await get('/g')).text();
+  assert.match(g, /action="\/g\/found"/);
+  assert.match(g, /Garažų eilės/);
+  assert.doesNotMatch(g, /Krantinė|Neono gatvė|Bokšto papėdė/);
+  assert.match(await (await get('/d/t1')).text(), /href="\/t\/garazai"/);
+  assert.match(await (await get('/t/garazai')).text(), /Kiemų vilkai/);
+  for (const id of ['krantine', 'neonas', 'bokstas', 'nera']) assert.equal((await get(`/t/${id}`)).status, 404, id);
+  const r = await post('/g/found', { name: 'Testo gauja' });
+  assert.equal(r.status, 303);
+  assert.match(decodeURIComponent(r.headers.get("location")).replace(/\+/g, " "), /3 lygio/);
+});

@@ -7,5 +7,6 @@ export const MISSION_TEMPLATES = [
   { id: 'train2', kind: 'train', name: 'Pasitreniruok 2 kartus', target: 2, reward: { cash: 150, rep: 15 }, minTier: 2 },
   { id: 'scrap10', kind: 'scrap', name: 'Surink 10 Scrap', target: 10, reward: { cash: 200, rep: 20 }, minTier: 2 },
   { id: 'heist1', kind: 'heist', name: 'Įvykdyk apiplėšimą', target: 1, reward: { cash: 300, rep: 30 }, minTier: 2 },
+  { id: 'turf1', kind: 'territory', name: 'Užimk teritoriją', target: 1, reward: { cash: 250, rep: 30 }, minTier: 2 },
   { id: 'contract2', kind: 'contract', name: 'Įvykdyk 2 kontraktus', target: 2, reward: { cash: 400, rep: 40 }, minTier: 3 },
 ];

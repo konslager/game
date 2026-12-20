@@ -4,6 +4,7 @@ import { getDistrict, getLocation } from '../data/locations.js';
 import { GameError } from '../game/game.js';
 import { getHeist } from '../data/heists.js';
 import { getNpc, npcAt } from '../data/npcs.js';
+import { getTerritory, territoriesIn, getRivalGang } from '../data/gangs.js';
 import * as V from './views.js';
 
 const COOKIE = 'ak_sid';
@@ -66,14 +67,14 @@ export function createApp(game) {
   // ── Navigacija: Miestas → Rajonas → Vietovė ──
   app.get('/map', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id), heist: game.activeHeist(p.user_id) }));
+    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id), heist: game.activeHeist(p.user_id), gang: game.gangBanner(p) }));
   });
 
   app.get('/d/:id', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
     const d = game.mapView(p).find((x) => x.id === req.params.id); // nematomi rajonai → 404
     if (!d) return res.status(404).send(notFound(p, 'Tokio rajono nėra'));
-    res.send(V.districtPage({ p, d, flash: req.flash }));
+    res.send(V.districtPage({ p, d, flash: req.flash, turf: d.lock ? [] : game.turfOf(p, d.id) }));
   });
 
   app.get('/l/:id', auth, (req, res) => {
@@ -121,6 +122,23 @@ export function createApp(game) {
   app.post('/n/:id/do', auth, act((req, res) => {
     const r = game.npcPerform(req.user.id, req.params.id, String(req.body.key ?? ''));
     back(res, r.redirect ?? `/n/${req.params.id}`, { m: r.msg });
+  }));
+
+  app.get('/g', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.gangPage({ p, v: game.gangView(p), flash: req.flash }));
+  });
+  app.post('/g/found', auth, act((req, res) => back(res, '/g', { m: game.foundGang(req.user.id, req.body.name).msg })));
+  app.post('/g/do', auth, act((req, res) => back(res, '/g', { m: game.gangPerform(req.user.id, String(req.body.key ?? '')).msg })));
+  app.get('/t/:id', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const t = getTerritory(req.params.id);
+    if (!t || !game.territoryVisible(p, t)) return res.status(404).send(notFound(p, 'Tokios teritorijos nėra'));
+    res.send(V.territoryPage({ p, v: game.territoryView(p, t), flash: req.flash }));
+  });
+  app.post('/t/:id/do', auth, act((req, res) => {
+    const r = game.territoryPerform(req.user.id, req.params.id, String(req.body.key ?? ''));
+    back(res, r.redirect ?? `/t/${req.params.id}`, { m: r.msg });
   }));
 
   // ── 5 meniu ekranai ──

@@ -9,6 +9,7 @@ import { DISTRICTS, LOCATIONS, getDistrict, getLocation } from '../data/location
 import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
 import { activitiesAt } from '../data/activities.js';
 import { HEISTS, getHeist, heistsAt } from '../data/heists.js';
+import { RIVAL_GANGS, TERRITORIES, getRivalGang, getTerritory, territoriesIn } from '../data/gangs.js';
 import { NPCS, getNpc, npcAt, PERK_TRUST, TALK_TRUST_CAP, MAX_TRUST, LINE_ORDER } from '../data/npcs.js';
 import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
@@ -61,6 +62,7 @@ export class Game {
     if (!row) fail('Žaidėjas nerastas');
     const p = { ...row, bosses: JSON.parse(row.bosses) };
     this.applyTime(p);
+    if (this.gangTick(p)) this.savePlayer(p);
     return this.enrich(p);
   }
 
@@ -344,7 +346,8 @@ export class Game {
 
   // ── Sukimai / kontraktai / įtaka ──
   activityOption(p, a) {
-    const chance = Math.min(0.95, R.successChance(a, p) + this.npcPerk(p.user_id, 'hustle', a.location));
+    const chance = Math.min(0.95, R.successChance(a, p) + this.npcPerk(p.user_id, 'hustle', a.location)
+      + (this.districtControlled(p.user_id, getLocation(a.location).district) ? R.GANG.districtBonus.hustle : 0));
     const fmtHeat = (h) => (h > 0 ? `+${h}` : `${h}`);
     return {
       key: `do:${a.id}`,
@@ -625,7 +628,7 @@ export class Game {
   /** Laimėjimo tikimybės įvertis UI: Monte Carlo, žaidėjo pusę valdo "protingas" AI profilis. */
   estimateWin(p, enemy, runs = 40) {
     const f = this.playerFighter({ ...p, hp: p.maxHp });
-    const key = `${enemy.id}|${f.maxHp}|${f.str}|${f.def}|${f.agi}|${f.weaponBonus}`;
+    const key = `${enemy.id}|${enemy.maxHp}|${f.maxHp}|${f.str}|${f.def}|${f.agi}|${f.weaponBonus}`;
     if (winCache.has(key)) return winCache.get(key);
     let wins = 0;
     for (let i = 0; i < runs; i++) {
@@ -728,6 +731,7 @@ export class Game {
       lines.push('be atlygio');
     }
     if (mode === 'heist') lines.push(this.heistAfterFight(p, battle));
+    if (mode === 'territory') lines.push(this.territoryAfterFight(p, battle));
     battle.result = lines.join(' · ');
     const verb = { won: 'Laimėjai', lost: 'Pralaimėjai', draw: 'Lygiosios' }[battle.status];
     this.event(p.user_id, `${verb} prieš ${enemy.name}: ${battle.result}`);
@@ -955,6 +959,245 @@ export class Game {
     let pre = '';
     if (battle.meta.alarm) { this.changeHeat(p, R.HEIST.alarmHeat); pre = `atsikovojai (Heat +${R.HEIST.alarmHeat}%) · `; }
     return pre + this.heistAdvance(p, h, st);
+  }
+
+  // ════════════════ Gaujos ir teritorijos ════════════════
+  gangOf(userId) {
+    return this.db.prepare('SELECT * FROM gangs WHERE user_id = ?').get(userId) ?? null;
+  }
+  ownedRows(userId) {
+    return this.db.prepare('SELECT * FROM player_territories WHERE user_id = ?').all(userId);
+  }
+  ownedRow(userId, tid) {
+    return this.db.prepare('SELECT * FROM player_territories WHERE user_id = ? AND territory_id = ?').get(userId, tid) ?? null;
+  }
+  gangPower(p, gang = this.gangOf(p.user_id)) {
+    return gang ? gang.members * R.GANG.memberPower(p.level) : 0;
+  }
+  districtControlled(userId, districtId) {
+    const ids = territoriesIn(districtId).map((t) => t.id);
+    if (!ids.length) return false;
+    const own = new Set(this.ownedRows(userId).map((r) => r.territory_id));
+    return ids.every((id) => own.has(id));
+  }
+  territoriesFor(p) {
+    return TERRITORIES.filter((t) => !this.districtLock(p, getDistrict(t.district)));
+  }
+  territoryVisible(p, t) {
+    return !this.districtLock(p, getDistrict(t.district));
+  }
+  nextAttackAt(from) {
+    const [a, b] = R.GANG.attackEveryH;
+    return from + Math.round((a + this.rng() * (b - a)) * 3_600_000);
+  }
+  holdChanceOf(p, t, row, gang = this.gangOf(p.user_id)) {
+    const defPower = this.gangPower(p, gang) + (row?.fort ?? 0) * R.GANG.fortDefense * t.defense;
+    return R.GANG.holdChance(defPower, t.defense);
+  }
+
+  /** Tingus varžovų kontratakų apdorojimas. Grąžina true, jei kažkas pasikeitė. */
+  gangTick(p) {
+    const gang = this.gangOf(p.user_id);
+    if (!gang) return false;
+    const now = this.now();
+    let changed = false;
+    for (const row of this.db.prepare('SELECT * FROM player_territories WHERE user_id = ? AND next_attack_at <= ?').all(p.user_id, now)) {
+      const t = getTerritory(row.territory_id);
+      const rival = getRivalGang(t.gang);
+      let at = row.next_attack_at;
+      for (let i = 0; i < 5 && at <= now; i++) {
+        const g = this.gangOf(p.user_id);
+        if (this.rng() < this.holdChanceOf(p, t, row, g)) {
+          p.rep += R.GANG.holdRep(rival.tier);
+          this.event(p.user_id, `🛡 ${rival.name} puolė „${t.name}“ – atmušei! +${R.GANG.holdRep(rival.tier)} Rep`);
+          at = this.nextAttackAt(at);
+          changed = true;
+        } else {
+          this.db.prepare('DELETE FROM player_territories WHERE user_id = ? AND territory_id = ?').run(p.user_id, t.id);
+          this.db.prepare('UPDATE gangs SET members = MAX(0, members - 1) WHERE user_id = ?').run(p.user_id);
+          this.event(p.user_id, `🏴 ${rival.name} atsiėmė „${t.name}“. Netekai kovotojo.`);
+          at = null;
+          changed = true;
+          break;
+        }
+      }
+      if (at) this.db.prepare('UPDATE player_territories SET next_attack_at = ? WHERE user_id = ? AND territory_id = ?').run(at, p.user_id, t.id);
+    }
+    return changed;
+  }
+
+  /** Susikaupusios pajamos ir išlaikymas (maks. 12 val.). */
+  gangPending(p, gang = this.gangOf(p.user_id)) {
+    if (!gang) return { income: 0, upkeep: 0, net: 0 };
+    const now = this.now();
+    const hours = (from) => Math.min(R.GANG.maxAccrualH, Math.max(0, (now - from) / 3_600_000));
+    let income = 0;
+    for (const row of this.ownedRows(p.user_id)) {
+      const t = getTerritory(row.territory_id);
+      const mult = 1 + (this.districtControlled(p.user_id, t.district) ? R.GANG.districtBonus.income : 0);
+      income += t.income * mult * hours(row.collected_at);
+    }
+    const upkeep = gang.members * R.GANG.upkeep * hours(gang.upkeep_at);
+    return { income: Math.floor(income), upkeep: Math.floor(upkeep), net: Math.max(0, Math.floor(income - upkeep)) };
+  }
+
+  /** Smogikas šiam kvartalui: HP pagal kvartalą, sumažintas tavo gaujos galios. */
+  territoryEnemy(p, t, power = this.gangPower(p)) {
+    const base = getEnemy(getRivalGang(t.gang).enforcer);
+    const soft = R.GANG.soften(power, t.defense);
+    return { enemy: { ...base, maxHp: Math.round(base.maxHp * t.hpMult * (1 - soft)) }, soft };
+  }
+
+  territoryView(p, t) {
+    const gang = this.gangOf(p.user_id);
+    const row = this.ownedRow(p.user_id, t.id);
+    const power = this.gangPower(p, gang);
+    const { enemy, soft } = this.territoryEnemy(p, t, power);
+    return { t, rival: getRivalGang(t.gang), gang, row, power, enemy, soft, win: this.estimateWin(p, enemy),
+      hold: row ? this.holdChanceOf(p, t, row, gang) : null, nextAttackMs: row ? Math.max(0, row.next_attack_at - this.now()) : 0,
+      controlled: this.districtControlled(p.user_id, t.district), options: this.territoryOptions(p, t, gang, row) };
+  }
+
+  territoryOptions(p, t, gang = this.gangOf(p.user_id), row = this.ownedRow(p.user_id, t.id)) {
+    const opts = [];
+    const rival = getRivalGang(t.gang);
+    if (!row) {
+      const power = this.gangPower(p, gang);
+      const { enemy, soft } = this.territoryEnemy(p, t, power);
+      const o = {
+        key: 'attack', group: 'Užėmimas', label: `⚔ Pulti: ${rival.name}`,
+        sub: `Kova su „${enemy.name}“ (HP ${enemy.maxHp}${soft ? `, gauja nuslopino -${Math.round(soft * 100)}%` : ''}). Pralaimėjus – netenki kovotojo.`,
+        cost: { ap: R.GANG.attackAp, heat: R.GANG.attackHeat },
+        gain: `teritorija · +$${t.income}/val. · +${R.GANG.captureRep(rival.tier)} Rep`,
+        chance: this.estimateWin(p, enemy), fight: true,
+        run: (pl) => {
+          this.changeHeat(pl, R.GANG.attackHeat);
+          return this.startBattle(pl, this.territoryEnemy(pl, t).enemy, 'territory', { territoryId: t.id, territoryName: t.name });
+        },
+      };
+      const need = Math.ceil(t.defense * R.GANG.minPowerShare);
+      if (!gang) { o.disabled = true; o.reason = 'Pirma įkurk gaują'; }
+      else if (power < need) { o.disabled = true; o.reason = `Per silpna gauja: galia ${power}/${need} – verbuok kovotojų`; }
+      opts.push(o);
+    } else if (row.fort < R.GANG.fortMax) {
+      opts.push({
+        key: 'fort', group: 'Gynyba', label: `🧱 Įtvirtinti (${row.fort} → ${row.fort + 1})`,
+        sub: `+${Math.round(R.GANG.fortDefense * 100)}% kvartalo gynybos prieš kontratakas.`,
+        cost: { cash: R.GANG.fortCost(t, row.fort) }, chance: 1,
+        gain: `atmušimo šansas ${Math.round(this.holdChanceOf(p, t, { ...row, fort: row.fort + 1 }, gang) * 100)}%`,
+        run: (pl) => {
+          this.db.prepare('UPDATE player_territories SET fort = fort + 1 WHERE user_id = ? AND territory_id = ?').run(pl.user_id, t.id);
+          return { msg: `„${t.name}“ įtvirtinta.` };
+        },
+      });
+    }
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })), this.districtLock(p, getDistrict(t.district)));
+  }
+
+  territoryAfterFight(p, battle) {
+    const t = getTerritory(battle.meta.territoryId);
+    const rival = getRivalGang(t.gang);
+    if (battle.status !== 'won') {
+      this.db.prepare('UPDATE gangs SET members = MAX(0, members - 1) WHERE user_id = ?').run(p.user_id);
+      this.event(p.user_id, `🏴 Puolimas prieš ${rival.name} („${t.name}“) nepavyko. Netekai kovotojo.`);
+      return 'puolimas nepavyko – netekai kovotojo';
+    }
+    if (this.ownedRow(p.user_id, t.id)) return '';
+    const now = this.now();
+    this.db.prepare('INSERT INTO player_territories (user_id, territory_id, fort, collected_at, next_attack_at) VALUES (?,?,0,?,?)')
+      .run(p.user_id, t.id, now, this.nextAttackAt(now));
+    const rep = R.GANG.captureRep(rival.tier);
+    p.rep += rep;
+    this.gainXp(p, rep * R.XP_PER_REP);
+    this.bumpMission(p, 'territory', 1);
+    let msg = `🏴 „${t.name}“ dabar tavo! +${rep} Rep`;
+    if (this.districtControlled(p.user_id, t.district)) msg += ` · 👑 visas rajonas tavo: +10% pajamų, +5% sukimams`;
+    if (territoriesIn(t.district).filter((x) => x.gang === t.gang).every((x) => this.ownedRow(p.user_id, x.id))) msg += ` · ${rival.name} sutriuškinti`;
+    this.event(p.user_id, msg);
+    return msg;
+  }
+
+  turfOf(p, districtId) {
+    const own = new Map(this.ownedRows(p.user_id).map((r) => [r.territory_id, r]));
+    return territoriesIn(districtId).map((t) => ({ t, row: own.get(t.id) ?? null, rival: getRivalGang(t.gang) }));
+  }
+  gangBanner(p) {
+    const gang = this.gangOf(p.user_id);
+    if (!gang) return null;
+    return { gang, owned: this.ownedRows(p.user_id).length, power: this.gangPower(p, gang), pending: this.gangPending(p, gang).net };
+  }
+
+  gangOptions(p, gang = this.gangOf(p.user_id)) {
+    if (!gang) return [];
+    const max = R.GANG.maxMembers(p.level);
+    const c = R.GANG.recruitCost(gang.members);
+    const pend = this.gangPending(p, gang);
+    const opts = [
+      { key: 'recruit', group: 'Gauja', label: `➕ Užverbuoti kovotoją (${gang.members}/${max})`,
+        sub: `Galia +${R.GANG.memberPower(p.level)} (kyla su tavo lygiu). Išlaikymas $${R.GANG.upkeep}/val.`,
+        cost: c, chance: 1, gain: `galia ${this.gangPower(p, gang) + R.GANG.memberPower(p.level)}`,
+        disabled: gang.members >= max, reason: gang.members >= max ? `Daugiau nepasitiki – maks. ${max} (kyla su lygiu)` : null,
+        run: (pl) => {
+          this.db.prepare('UPDATE gangs SET members = members + 1 WHERE user_id = ?').run(pl.user_id);
+          return { msg: 'Naujas kovotojas gaujoje.' };
+        } },
+      { key: 'collect', group: 'Gauja', label: '💰 Surinkti duoklę', sub: `Pajamos $${pend.income} − išlaikymas $${pend.upkeep} (kaupiasi iki ${R.GANG.maxAccrualH} val.)`,
+        chance: 1, gain: `+$${pend.net}`, disabled: pend.income <= 0, reason: pend.income <= 0 ? 'Nėra ką rinkti' : null,
+        run: (pl) => {
+          const now = this.now();
+          this.db.prepare('UPDATE player_territories SET collected_at = ? WHERE user_id = ?').run(now, pl.user_id);
+          this.db.prepare('UPDATE gangs SET upkeep_at = ? WHERE user_id = ?').run(now, pl.user_id);
+          this.earn(pl, pend.net);
+          return { msg: `Duoklė: +$${pend.net} (išlaikymas $${pend.upkeep}).` };
+        } },
+    ];
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })));
+  }
+
+  gangView(p) {
+    const gang = this.gangOf(p.user_id);
+    const own = new Map(this.ownedRows(p.user_id).map((r) => [r.territory_id, r]));
+    const territories = this.territoriesFor(p).map((t) => ({ t, row: own.get(t.id) ?? null, rival: getRivalGang(t.gang) }));
+    return { gang, power: this.gangPower(p, gang), maxMembers: R.GANG.maxMembers(p.level), pending: this.gangPending(p, gang),
+      territories, options: this.gangOptions(p, gang), found: { level: R.GANG.foundLevel, cost: R.GANG.foundCost } };
+  }
+
+  foundGang(userId, name) {
+    name = String(name ?? '').trim();
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      if (this.gangOf(userId)) fail('Gaują jau turi');
+      if (p.level < R.GANG.foundLevel) fail(`Gaują įkurti galima nuo ${R.GANG.foundLevel} lygio`);
+      if (!/^[\p{L}\d ._-]{3,20}$/u.test(name)) fail('Pavadinimas: 3–20 raidžių/skaičių');
+      if (p.jailedMs > 0) fail('Iš areštinės gaujos nekursi');
+      this.pay(p, { cash: R.GANG.foundCost });
+      const now = this.now();
+      this.db.prepare('INSERT INTO gangs (user_id, name, members, created_at, upkeep_at) VALUES (?,?,1,?,?)').run(userId, name, now, now);
+      this.event(userId, `🏴 Įkūrei gaują „${name}“.`);
+      this.savePlayer(p);
+      return { msg: `Gauja „${name}“ įkurta. Pirmas kovotojas – tavo pusbrolis.` };
+    });
+  }
+
+  /** Bendras vykdymas pagal mygtukų sąrašą (gauja / teritorija). */
+  performBuilt(userId, build, key) {
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const opt = build(p).find((o) => o.key === key) ?? fail('Toks veiksmas negalimas');
+      if (opt.disabled) fail(opt.reason ?? 'Negalima');
+      if (opt.cost.ap || opt.cost.cash || opt.cost.scrap) this.pay(p, opt.cost);
+      const result = opt.run(p) ?? {};
+      this.savePlayer(p);
+      return { ok: true, ...result };
+    });
+  }
+  gangPerform(userId, key) { return this.performBuilt(userId, (p) => this.gangOptions(p), key); }
+  territoryPerform(userId, tid, key) {
+    const t = getTerritory(tid) ?? fail('Tokios teritorijos nėra');
+    return this.performBuilt(userId, (p) => {
+      if (!this.territoryVisible(p, t)) fail('Tokios teritorijos nėra');
+      return this.territoryOptions(p, t);
+    }, key);
   }
 
   // ════════════════ NPC ════════════════
