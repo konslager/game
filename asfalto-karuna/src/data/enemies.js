@@ -50,5 +50,23 @@ export const AMBUSHERS = {
   4: E({ id: 'ambush-4', tier: 4, name: 'Konkurentų brigada', maxHp: 320, weaponBonus: 22, str: 33, def: 22, traits: ['brawler'], ai: { aggression: 0.8, caution: 0.35, healPriority: 0.3 }, reward: { cash: 300, rep: 60 } }),
 };
 
-export const getEnemy = (id) => ENEMIES.find((e) => e.id === id) ?? Object.values(AMBUSHERS).find((e) => e.id === id);
+// Apiplėšimų apsauga ir signalizacijos ekipažai (arenose nekovoja; atlygis menkas – grobis apiplėšimo gale).
+export const HEIST_ENEMIES = [
+  E({ id: 'guard-1', tier: 1, name: 'Degalinės apsaugininkas', maxHp: 95, weaponBonus: 8, str: 11, def: 4, agi: 4,
+      ai: { aggression: 0.55, caution: 0.5, healPriority: 0.4, randomness: 0.25 }, reward: { cash: 0, rep: 8 }, blurb: 'Pensininkas su elektrošoku.' }),
+  E({ id: 'police-1', tier: 1, name: 'Patrulių ekipažas', maxHp: 80, weaponBonus: 6, str: 11, def: 4,
+      ai: { aggression: 0.8, caution: 0.3, healPriority: 0.2, randomness: 0.3 }, reward: { cash: 0, rep: 6 }, blurb: 'Signalizacija suveikė.' }),
+  E({ id: 'guard-2', tier: 2, name: 'Sandėlio sargai', maxHp: 155, weaponBonus: 12, str: 16, def: 9, traits: ['brawler'],
+      ai: { aggression: 0.6, caution: 0.5, healPriority: 0.4, randomness: 0.25 }, reward: { cash: 0, rep: 20 }, blurb: 'Du broliai su armatūra.' }),
+  E({ id: 'police-2', tier: 2, name: 'Greitojo reagavimo ekipažas', maxHp: 150, weaponBonus: 12, str: 17, def: 9,
+      ai: { aggression: 0.8, caution: 0.3, healPriority: 0.2, randomness: 0.3 }, reward: { cash: 0, rep: 15 }, blurb: 'Atvažiavo per 4 minutes.' }),
+  E({ id: 'police-3', tier: 3, name: 'Specialiosios pajėgos', maxHp: 220, weaponBonus: 15, str: 25, def: 15, traits: ['ironJaw'],
+      ai: { aggression: 0.75, caution: 0.4, healPriority: 0.3, randomness: 0.25 }, reward: { cash: 0, rep: 30 }, blurb: 'Skydai ir šalmai.' }),
+  E({ id: 'guard-4', tier: 4, name: 'Inkasatorių apsauga', maxHp: 270, weaponBonus: 15, str: 27, def: 22, agi: 16, traits: ['ironJaw'],
+      ai: { aggression: 0.55, caution: 0.6, healPriority: 0.45, randomness: 0.2 }, reward: { cash: 0, rep: 60 }, blurb: 'Šarvai, ginklai, nuobodulys.' }),
+  E({ id: 'police-4', tier: 4, name: 'ARAS', maxHp: 300, weaponBonus: 20, str: 31, def: 22, traits: ['brawler'],
+      ai: { aggression: 0.8, caution: 0.35, healPriority: 0.3, randomness: 0.25 }, reward: { cash: 0, rep: 50 }, blurb: 'Šįkart rimtai.' }),
+];
+
+export const getEnemy = (id) => ENEMIES.find((e) => e.id === id) ?? Object.values(AMBUSHERS).find((e) => e.id === id) ?? HEIST_ENEMIES.find((e) => e.id === id);
 export const enemiesAt = (locationId) => ENEMIES.filter((e) => e.arena === locationId);

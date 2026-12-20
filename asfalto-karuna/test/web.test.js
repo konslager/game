@@ -77,3 +77,18 @@ test('neleistinas veiksmas grąžina klaidos žinutę, ne 500', async () => {
   assert.equal(r.status, 303);
   assert.match(decodeURIComponent(r.headers.get('location')), /e=/);
 });
+
+test('apiplėšimai: T1 planas atsidaro, aukštesnių Tier – 404; Sukimuose ir vietovėje yra nuoroda', async () => {
+  const html = await (await get('/h/degaline')).text();
+  assert.match(html, /Degalinė prie žiedo/);
+  assert.match(html, /Kaukės ir pirštinės/);
+  assert.match(html, /action="\/h\/degaline\/do"/);
+  for (const id of ['sandelis', 'velvet-kasa', 'furgonas', 'nera']) assert.equal((await get(`/h/${id}`)).status, 404, id);
+  assert.match(await (await get('/hustles')).text(), /href="\/h\/degaline"/);
+  assert.match(await (await get('/l/kiosku-taskas')).text(), /href="\/h\/degaline"/);
+  const hustles = await (await get('/hustles')).text();
+  assert.doesNotMatch(hustles, /Sandėlio seifas|Velvet kasa|Banko furgonas/);
+  const r = await post('/h/degaline/do', { key: 'prep:kaukes' });
+  assert.equal(r.status, 303);
+  assert.match(decodeURIComponent(r.headers.get('location')), /Paruošta|kovą/);
+});

@@ -3,6 +3,7 @@
 import { initSql, openBrowserDb } from './db.js';
 import { Game, GameError } from '../src/game/game.js';
 import { getDistrict, getLocation } from '../src/data/locations.js';
+import { getHeist } from '../src/data/heists.js';
 import * as V from '../src/web/views.js';
 import schema from './schema.js';
 
@@ -53,7 +54,7 @@ function view(route) {
   const [, a, b] = route.split('/');
   switch (a) {
     case '': case 'map':
-      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId) });
+      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId) });
     case 'd': {
       const d = game.mapView(p).find((x) => x.id === b);
       return d ? V.districtPage({ p, d, flash }) : notFound(p, 'Tokio rajono nėra');
@@ -71,7 +72,13 @@ function view(route) {
         betArena: '<div class="card mute">Statymas nuskaičiuojamas prieš kovą. Laimėjus – statymas × koeficientas + įprastas atlygis.</div>',
         ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
       }[loc.type] ?? '';
-      return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra });
+      const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
+      return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
+    }
+    case 'h': {
+      const h = getHeist(b);
+      if (!h || !game.heistsFor(p).includes(h)) return notFound(p, 'Tokio apiplėšimo nėra');
+      return V.heistPage({ p, v: game.heistView(p, h), flash });
     }
     case 'fights': {
       const sections = game.sections(p, ['arena', 'betArena', 'survivalArena', 'championArena'], { hideBetRows: true });
@@ -83,7 +90,7 @@ function view(route) {
     case 'hustles': {
       const sections = game.sections(p, ['hustle', 'contracts', 'council']);
       return V.hubListPage({ p, title: 'Sukimai', active: 'hustles', sections, flash,
-        intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>` });
+        intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}` });
     }
     case 'char':
       return V.charPage({ p, gear: game.gearOf(userId), consumables: game.consumablesOf(userId), flash }).replace(
@@ -109,6 +116,11 @@ function action(route, body) {
   if (m) {
     const r = game.perform(userId, m[1], String(body.key ?? ''));
     return [r.redirect ?? body.ret ?? `/l/${m[1]}`, { m: r.msg }];
+  }
+  const hm = route.match(/^\/h\/([^/]+)\/do$/);
+  if (hm) {
+    const r = game.heistPerform(userId, hm[1], String(body.key ?? ''));
+    return [r.redirect ?? `/h/${hm[1]}`, { m: r.msg }];
   }
   switch (route) {
     case '/register': userId = game.register(body.username?.trim(), body.password); store.set(KEY_USER, String(userId)); return ['/map', {}];
@@ -151,7 +163,7 @@ function submit(route, body) {
   } catch (e) {
     if (!(e instanceof GameError) && !/ištvermės|baigta|panaudojai|Nežinomas veiksmas/.test(e.message)) console.error(e);
     try { db.exec('ROLLBACK'); } catch { /* jau atšaukta */ }
-    go(body.ret ?? (route.startsWith('/l/') ? route.replace(/\/do$/, '') : path), { e: e.message });
+    go(body.ret ?? (/^\/[lh]\//.test(route) ? route.replace(/\/do$/, '') : path), { e: e.message });
   }
 }
 

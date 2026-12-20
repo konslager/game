@@ -39,6 +39,18 @@ export const arrestChance = (heat) => Math.min(0.6, 0.1 + heat / 200);   // 10% 
 export const JAIL = { minutes: (tier) => 5 * tier, heatDrop: 20 };      // T1 5 min … T4 20 min, Heat -20
 export const bailCost = (tier, heat) => 100 * tier + 5 * heat;
 
+// Planuoti apiplėšimai
+export const HEIST = {
+  agiBonus: 0.005,                                             // +0.5% patikrinimui už AGI tašką
+  alarmHeat: 10,                                               // atsikovojus nuo signalizacijos ekipažo
+  arrestChance: (heat) => Math.min(0.8, 0.4 + heat / 200),     // nepavykus: 40% + Heat/2 (maks. 80%)
+};
+/** Apiplėšimo patikrinimo tikimybė: bazė + pasiruošimas + AGI − Heat bauda. */
+export function heistCheckChance(base, prepBonus, player) {
+  const p = base + prepBonus + player.agi * HEIST.agiBonus - heatSuccessPenalty(player.heat);
+  return Math.max(0.05, Math.min(0.95, p));
+}
+
 /** Sukimo sėkmės tikimybė, kurią žaidėjas mato PRIEŠ spausdamas. */
 export function successChance(activity, player) {
   let p = activity.baseSuccess + player.agi * 0.005;

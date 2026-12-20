@@ -8,6 +8,7 @@ import { smartPolicy } from '../engine/policies.js';
 import { DISTRICTS, LOCATIONS, getDistrict, getLocation } from '../data/locations.js';
 import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
 import { activitiesAt } from '../data/activities.js';
+import { HEISTS, getHeist, heistsAt } from '../data/heists.js';
 import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
 import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
@@ -19,6 +20,7 @@ const winCache = new Map();
 
 export class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
+const fmtMin = (ms) => { const m = Math.ceil(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} val. ${m % 60} min.` : `${m} min.`; };
 const PLAYER_COLS = ['hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
   'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'level', 'xp', 'stat_points', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
 
@@ -238,6 +240,11 @@ export class Game {
     const lock = this.locationLock(p, loc);
     const active = this.activeBattleRow(p.user_id);
     const opts = (this[`opts_${loc.type}`]?.(p, loc) ?? []).map((o) => ({ cost: {}, ...o }));
+    return this.validate(p, opts, lock, active);
+  }
+
+  /** Bendra mygtukų patikra (kaina, areštinė, aktyvi kova, HP) – ta pati vietovėms ir apiplėšimams. */
+  validate(p, opts, lock = null, active = this.activeBattleRow(p.user_id)) {
     for (const o of opts) {
       if (o.disabled) continue;
       const c = o.cost;
@@ -416,9 +423,10 @@ export class Game {
     const partial = R.clinicPartial(p.heat);
     const full = R.clinicFull(missing, p.heat);
     const note = R.healPriceMult(p.heat) > 1 ? ' (Heat ≥40%: +25% kaina)' : '';
-    const series = p.velvet_stage > 0;
+    const heist = this.activeHeist(p.user_id);
+    const series = p.velvet_stage > 0 || !!heist;
     const full_ = missing === 0 || series;
-    const why = series ? 'Vyksta Velvet serija – gydytis negalima' : 'HP pilnas';
+    const why = heist ? 'Vyksta apiplėšimas – gydytis negalima' : series ? 'Vyksta Velvet serija – gydytis negalima' : 'HP pilnas';
     return [
       { key: 'partial', group: 'Gydymas', label: `Sutvarstyti (+${partial.hp} HP)`, sub: `Greitai ir pigiai${note}.`, cost: { cash: partial.cash }, chance: 1, gain: `+${Math.min(partial.hp, missing)} HP`,
         disabled: full_, reason: full_ ? why : null, run: (pl) => { pl.hp = Math.min(pl.maxHp, pl.hp + partial.hp); return { msg: `Sutvarstė. HP ${pl.hp}/${pl.maxHp}` }; } },
@@ -713,10 +721,234 @@ export class Game {
       if (mode === 'velvet') p.velvet_stage = 0;
       lines.push('be atlygio');
     }
+    if (mode === 'heist') lines.push(this.heistAfterFight(p, battle));
     battle.result = lines.join(' · ');
     const verb = { won: 'Laimėjai', lost: 'Pralaimėjai', draw: 'Lygiosios' }[battle.status];
     this.event(p.user_id, `${verb} prieš ${enemy.name}: ${battle.result}`);
     this.db.prepare("UPDATE battles SET state = ? WHERE user_id = ? AND id = (SELECT MAX(id) FROM battles WHERE user_id = ?)").run(JSON.stringify(battle), p.user_id, p.user_id);
+  }
+
+  // ════════════════ Planuoti apiplėšimai ════════════════
+  heistState(userId, heistId) {
+    const r = this.db.prepare('SELECT * FROM player_heists WHERE user_id = ? AND heist_id = ?').get(userId, heistId);
+    return r ? { ...r, preps: JSON.parse(r.preps) } : { user_id: userId, heist_id: heistId, preps: [], stage: -1, cooldown_until: 0 };
+  }
+  saveHeistState(st) {
+    this.db.prepare(`INSERT INTO player_heists (user_id, heist_id, preps, stage, cooldown_until) VALUES (?,?,?,?,?)
+      ON CONFLICT(user_id, heist_id) DO UPDATE SET preps = excluded.preps, stage = excluded.stage, cooldown_until = excluded.cooldown_until`)
+      .run(st.user_id, st.heist_id, JSON.stringify(st.preps), st.stage, st.cooldown_until);
+  }
+  activeHeist(userId) {
+    const r = this.db.prepare('SELECT heist_id FROM player_heists WHERE user_id = ? AND stage >= 0').get(userId);
+    return r ? getHeist(r.heist_id) : null;
+  }
+
+  /** Apiplėšimai, kuriuos žaidėjas gali matyti (tik atrakintuose rajonuose). */
+  heistsFor(p) {
+    return HEISTS.filter((h) => { const l = getLocation(h.location); return !this.districtLock(p, getDistrict(l.district)) && !this.locationLock(p, l); });
+  }
+  /** Trumpas sąrašas nuorodoms (vietovės puslapis, Sukimai). */
+  heistList(p, locationId = null) {
+    return this.heistsFor(p).filter((h) => !locationId || h.location === locationId).map((h) => {
+      const st = this.heistState(p.user_id, h.id);
+      return { heist: h, stage: st.stage, preps: st.preps.length, cooldownMs: Math.max(0, st.cooldown_until - this.now()) };
+    });
+  }
+  heistLock(p, h) {
+    const loc = getLocation(h.location);
+    return this.districtLock(p, getDistrict(loc.district)) ?? this.locationLock(p, loc);
+  }
+
+  heistSkipped(h, st) {
+    return new Set(h.prep.filter((x) => x.skip !== undefined && st.preps.includes(x.id)).map((x) => x.skip));
+  }
+  heistPrepBonus(h, st) {
+    return h.prep.filter((x) => x.bonus && st.preps.includes(x.id)).reduce((a, x) => a + x.bonus, 0);
+  }
+
+  /** Etapų sąrašas su tikimybėmis + bendras sėkmės įvertis. */
+  heistStages(p, h, st) {
+    const skipped = this.heistSkipped(h, st);
+    const bonus = this.heistPrepBonus(h, st);
+    const alarm = getEnemy(h.alarm);
+    const alarmWin = this.estimateWin(p, alarm);
+    let overall = 1;
+    const stages = h.stages.map((s, i) => {
+      const out = { ...s, index: i, skipped: skipped.has(i), done: st.stage > i, current: st.stage === i };
+      if (out.skipped) return out;
+      if (s.type === 'check') {
+        out.chance = R.heistCheckChance(s.chance, bonus, p);
+        out.withAlarm = out.chance + (1 - out.chance) * alarmWin;
+      } else {
+        out.enemyObj = getEnemy(s.enemy);
+        out.chance = this.estimateWin(p, out.enemyObj);
+        out.withAlarm = out.chance;
+      }
+      if (!out.done) overall *= out.withAlarm;
+      return out;
+    });
+    // HP tarp etapų neatsistato – kiekviena papildoma kova realiai sunkesnė; grubiai atsižvelgiam
+    const fights = stages.filter((s) => !s.skipped && !s.done && s.type === 'fight').length;
+    overall *= 0.9 ** Math.max(0, fights - 1);
+    return { stages, overall, alarm, alarmWin };
+  }
+
+  heistView(p, h) {
+    const st = this.heistState(p.user_id, h.id);
+    const { stages, overall, alarm, alarmWin } = this.heistStages(p, h, st);
+    const cooldownMs = Math.max(0, st.cooldown_until - this.now());
+    return { heist: h, st, stages, overall, alarm, alarmWin, cooldownMs, options: this.heistOptions(p, h, st), loc: getLocation(h.location) };
+  }
+
+  heistOptions(p, h, st) {
+    const lock = this.heistLock(p, h);
+    const opts = [];
+    const cooldownMs = Math.max(0, st.cooldown_until - this.now());
+    const other = this.activeHeist(p.user_id);
+    if (st.stage < 0) {
+      for (const x of h.prep) {
+        const have = st.preps.includes(x.id);
+        const eff = [x.bonus ? `+${Math.round(x.bonus * 100)}% patikrinimams` : '', x.skip !== undefined ? `praleidžia: ${h.stages[x.skip].name}` : ''].filter(Boolean).join(' · ');
+        opts.push({
+          key: `prep:${x.id}`, group: 'Pasiruošimas', label: `${have ? '✔ ' : ''}${x.name}${x.required ? ' (būtina)' : ''}`,
+          sub: x.sub, cost: have ? {} : { ...x.cost }, gain: eff || 'leidžia pradėti',
+          disabled: have, reason: have ? 'Jau paruošta' : null,
+          run: (pl) => { const s = this.heistState(pl.user_id, h.id); s.preps.push(x.id); this.saveHeistState(s); return { msg: `Paruošta: ${x.name}` }; },
+        });
+      }
+      const missing = h.prep.filter((x) => x.required && !st.preps.includes(x.id)).map((x) => x.name);
+      const { overall } = this.heistStages(p, h, st);
+      const start = {
+        key: 'start', group: 'Vykdymas', label: `${h.icon} Pradėti apiplėšimą`,
+        sub: `Etapai vykdomi iš eilės, HP tarp jų neatsistato. Nepavykus – Heat +${h.heat.fail}%, areštas iki ${Math.round(R.HEIST.arrestChance(p.heat + h.heat.fail) * 100)}% (${R.JAIL.minutes(h.tier) * h.jailMult} min.). Pasiruošimas sunaudojamas.`,
+        cost: { ap: h.entryAp, heat: h.heat.success },
+        gain: `$${h.reward.cash[0]}–${h.reward.cash[1]} · +${h.reward.rep} Rep · +${h.reward.rep * R.XP_PER_REP} XP`,
+        chance: overall, chanceLabel: 'bendra sėkmė ~', fight: true,
+        run: (pl) => this.heistStart(pl, h),
+      };
+      if (cooldownMs > 0) { start.disabled = true; start.reason = `Per karšta – kitas bandymas po ${fmtMin(cooldownMs)}`; }
+      else if (other) { start.disabled = true; start.reason = `Jau vyksta: ${other.name}`; }
+      else if (missing.length) { start.disabled = true; start.reason = `Trūksta pasiruošimo: ${missing.join(', ')}`; }
+      opts.push(start);
+    } else {
+      const { stages } = this.heistStages(p, h, st);
+      const s = stages[st.stage];
+      opts.push({
+        key: 'stage', group: 'Vykdymas', label: `▶ ${st.stage + 1}/${h.stages.length}: ${s.name}`,
+        sub: s.type === 'check' ? `Nepavykus – signalizacija ir kova su „${getEnemy(h.alarm).name}“.` : `Kova su „${s.enemyObj.name}“ (HP ${s.enemyObj.maxHp}).`,
+        cost: {}, chance: s.chance, fight: s.type === 'fight', noHpCheck: true,
+        run: (pl) => this.heistStage(pl, h),
+      });
+      opts.push({
+        key: 'abort', group: 'Vykdymas', label: '✖ Atsitraukti', sub: 'Dingsti be grobio. Pasiruošimas prarandamas, Heat +5%.',
+        cost: {}, chance: 1,
+        run: (pl) => {
+          const s2 = this.heistState(pl.user_id, h.id);
+          s2.stage = -1; s2.preps = [];
+          this.saveHeistState(s2);
+          this.changeHeat(pl, 5);
+          this.event(pl.user_id, `Atsitraukei nuo apiplėšimo „${h.name}“.`);
+          return { msg: 'Atsitraukei. Grobio nėra.' };
+        },
+      });
+    }
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })), lock);
+  }
+
+  heistPerform(userId, heistId, key) {
+    const h = getHeist(heistId) ?? fail('Tokio apiplėšimo nėra');
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const st = this.heistState(userId, h.id);
+      const opt = this.heistOptions(p, h, st).find((o) => o.key === key) ?? fail('Toks veiksmas negalimas');
+      if (opt.disabled) fail(opt.reason ?? 'Negalima');
+      if (opt.cost.ap || opt.cost.cash || opt.cost.scrap) this.pay(p, opt.cost);
+      const result = opt.run(p) ?? {};
+      this.savePlayer(p);
+      return { ok: true, ...result };
+    });
+  }
+
+  heistStart(p, h) {
+    const st = this.heistState(p.user_id, h.id);
+    st.stage = 0;
+    const skipped = this.heistSkipped(h, st);
+    while (skipped.has(st.stage)) st.stage++;
+    this.saveHeistState(st);
+    this.changeHeat(p, h.heat.success);
+    this.event(p.user_id, `🎯 Pradėtas apiplėšimas „${h.name}“.`);
+    return { msg: `🎯 ${h.name}: pradėta. Pirmas etapas – ${h.stages[st.stage].name}.` };
+  }
+
+  heistStage(p, h) {
+    const st = this.heistState(p.user_id, h.id);
+    const s = h.stages[st.stage];
+    if (s.type === 'fight') {
+      this.startBattle(p, getEnemy(s.enemy), 'heist', { heistId: h.id, heistStage: st.stage, heistName: h.name });
+      return { redirect: '/battle', msg: `${s.name}!` };
+    }
+    const chance = R.heistCheckChance(s.chance, this.heistPrepBonus(h, st), p);
+    if (this.rng() < chance) {
+      const msg = this.heistAdvance(p, h, st);
+      return { msg: `✔ ${s.name}. ${msg}` };
+    }
+    const alarm = getEnemy(h.alarm);
+    this.event(p.user_id, `🚨 ${h.name}: „${s.name}“ nepavyko – signalizacija!`);
+    this.startBattle(p, alarm, 'heist', { heistId: h.id, heistStage: st.stage, heistName: h.name, alarm: true });
+    return { redirect: '/battle', msg: `🚨 Signalizacija! ${alarm.name}!` };
+  }
+
+  /** Pereina į kitą (nepraleistą) etapą; jei etapų nebeliko – grobis. */
+  heistAdvance(p, h, st) {
+    const skipped = this.heistSkipped(h, st);
+    st.stage++;
+    while (skipped.has(st.stage)) st.stage++;
+    if (st.stage >= h.stages.length) return this.heistComplete(p, h, st);
+    this.saveHeistState(st);
+    return `Toliau: ${h.stages[st.stage].name}.`;
+  }
+
+  heistComplete(p, h, st) {
+    const cash = this.rng.int(...h.reward.cash);
+    const xp = h.reward.rep * R.XP_PER_REP;
+    this.earn(p, cash);
+    p.rep += h.reward.rep;
+    const ups = this.gainXp(p, xp);
+    st.stage = -1; st.preps = [];
+    st.cooldown_until = this.now() + h.cooldownH * 3_600_000;
+    this.saveHeistState(st);
+    this.bumpMission(p, 'heist', 1);
+    const msg = `💰 APIPLĖŠIMAS PAVYKO! +$${cash}, +${h.reward.rep} Rep, +${xp} XP${ups ? ` · ⬆ LYGIS ${p.level}!` : ''}`;
+    this.event(p.user_id, `${h.name}: ${msg}`);
+    return msg;
+  }
+
+  heistFail(p, h, st) {
+    st.stage = -1; st.preps = [];
+    st.cooldown_until = this.now() + h.cooldownH * 3_600_000;
+    this.saveHeistState(st);
+    const raid = this.changeHeat(p, h.heat.fail);
+    let msg = `✘ Apiplėšimas „${h.name}“ žlugo. Heat +${h.heat.fail}%`;
+    if (raid) msg += ` · 🚨 REIDAS! -$${raid.lost}`;
+    else if (this.rng() < R.HEIST.arrestChance(p.heat)) {
+      const min = R.JAIL.minutes(h.tier) * h.jailMult;
+      p.jailed_until = this.now() + min * 60_000;
+      p.arrests += 1;
+      p.heat = Math.max(0, p.heat - R.JAIL.heatDrop);
+      msg += ` · 🚔 AREŠTAS: ${min} min.`;
+    }
+    this.event(p.user_id, msg);
+    return msg;
+  }
+
+  heistAfterFight(p, battle) {
+    const h = getHeist(battle.meta.heistId);
+    const st = this.heistState(p.user_id, h.id);
+    if (st.stage !== battle.meta.heistStage) return '';
+    if (battle.status !== 'won') return this.heistFail(p, h, st);
+    let pre = '';
+    if (battle.meta.alarm) { this.changeHeat(p, R.HEIST.alarmHeat); pre = `atsikovojai (Heat +${R.HEIST.alarmHeat}%) · `; }
+    return pre + this.heistAdvance(p, h, st);
   }
 
   // ════════════════ Misijos ir reitingas ════════════════

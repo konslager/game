@@ -2,6 +2,7 @@ import express from 'express';
 import { createSession, destroySession, userFromSession } from '../auth.js';
 import { getDistrict, getLocation } from '../data/locations.js';
 import { GameError } from '../game/game.js';
+import { getHeist } from '../data/heists.js';
 import * as V from './views.js';
 
 const COOKIE = 'ak_sid';
@@ -64,7 +65,7 @@ export function createApp(game) {
   // ── Navigacija: Miestas → Rajonas → Vietovė ──
   app.get('/map', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id) }));
+    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id), heist: game.activeHeist(p.user_id) }));
   });
 
   app.get('/d/:id', auth, (req, res) => {
@@ -88,12 +89,24 @@ export function createApp(game) {
       betArena: '<div class="card mute">Statymas nuskaičiuojamas prieš kovą. Laimėjus – statymas × koeficientas + įprastas atlygis.</div>',
       ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
     }[loc.type] ?? '';
-    res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra }));
+    const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
+    res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra: (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra }));
   });
 
   app.post('/l/:id/do', auth, act((req, res) => {
     const r = game.perform(req.user.id, req.params.id, String(req.body.key ?? ''));
     back(res, r.redirect ?? safeRet(req.body.ret) ?? `/l/${req.params.id}`, { m: r.msg });
+  }));
+
+  app.get('/h/:id', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const h = getHeist(req.params.id);
+    if (!h || !game.heistsFor(p).includes(h)) return res.status(404).send(notFound(p, 'Tokio apiplėšimo nėra'));
+    res.send(V.heistPage({ p, v: game.heistView(p, h), flash: req.flash }));
+  });
+  app.post('/h/:id/do', auth, act((req, res) => {
+    const r = game.heistPerform(req.user.id, req.params.id, String(req.body.key ?? ''));
+    back(res, r.redirect ?? `/h/${req.params.id}`, { m: r.msg });
   }));
 
   // ── 5 meniu ekranai ──
@@ -114,7 +127,7 @@ export function createApp(game) {
     const sections = game.sections(p, ['hustle', 'contracts', 'council']);
     res.send(V.hubListPage({
       p, title: 'Sukimai', active: 'hustles', sections, flash: req.flash,
-      intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>`,
+      intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}`,
     }));
   });
 

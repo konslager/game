@@ -38,7 +38,8 @@ asfalto-karuna/
 │  │  └─ rng.js               deterministinis RNG (serializuojamas)
 │  ├─ data/                   ← statinis turinys (versijuojamas su kodu)
 │  │  ├─ locations.js         Miestas → 4 rajonai → 16 vietovių, breadcrumb
-│  │  ├─ enemies.js           15 priešų + 4 pasalos (po 3–4 kiekvienam Tier)
+│  │  ├─ enemies.js           15 priešų + 4 pasalos + apiplėšimų apsauga/policija
+│  │  ├─ heists.js            4 planuoti apiplėšimai (po vieną Tier)
 │  │  ├─ activities.js        sukimai, kontraktai, įtakos veiklos
 │  │  ├─ items.js             įranga, consumable, modų kainos
 │  │  └─ missions.js          dienos misijų šablonai
@@ -62,6 +63,7 @@ asfalto-karuna/
 | `consumables` | kovos daiktų kiekiai |
 | `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
+| `player_heists` | apiplėšimų pasiruošimas (JSON), eigos etapas (-1 = nevyksta), atvėsimas |
 | `events` | naujienų srautas žemėlapyje |
 
 Statinis turinys (`src/data`) DB nelaikomas – keičiamas kartu su kodu ir validuojamas testais.
@@ -105,6 +107,24 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
 
 **Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
+
+## Planuoti apiplėšimai (`src/data/heists.js`)
+
+Po vieną kiekviename Tier; matomi tik atrakintuose rajonuose (Sukimai → „Planuoti apiplėšimai“ ir vietovės puslapis, `/h/:id`).
+
+| Tier | Apiplėšimas | Vieta | Būtina | Etapai | Grobis | Atvėsimas |
+|---|---|---|---|---|---|---|
+| 1 | ⛽ Degalinė prie žiedo | Kioskų taškas | Kaukės $60 | patikrinimas → apsaugininkas → patikrinimas | $250–400, +40 Rep | 3 val. |
+| 2 | 📦 Sandėlio seifas | Chop-shop | Grąžtas 8 Scrap | patikrinimas → sargai → seifas → pabėgimas | $1200–1800, +120 Rep | 4 val. |
+| 3 | 💎 Velvet kasa | Modų dirbtuvės | EMP 20 Scrap | patikrinimas → durų apsauga → kasa → Kobra | $4000–6000, +260 Rep | 6 val. |
+| 4 | 🚚 Banko furgonas | Tarybos kambarys | Džipas 40 Scrap | sustabdymas → inkasatoriai → seifas → pabėgimas | $12–18k, +500 Rep | 8 val. |
+
+1. **Pasiruošimas** (AP/$/Scrap): žvalgyba ir pagalbininkai duoda +10–15 p.p. patikrinimams; papirkimas / vidinis žmogus / snaiperis visai praleidžia etapą. Sunaudojamas po bandymo.
+2. **Pradžia**: AP + Heat (+25…+40%), reikia ≥25% HP. Vienu metu – vienas apiplėšimas; klinika uždaryta, HP tarp etapų neatsistato.
+3. **Patikrinimas**: `bazė + pasiruošimas + AGI·0.5% − Heat bauda` (5–95%). Nepavyko → **signalizacija**: kova su policija (laimėjus tęsiama, Heat +10%).
+4. **Kova** – įprasta kova su tuo pačiu EnemyAISystem. Pralaimėjus – apiplėšimas žlunga.
+5. **Žlugimas**: Heat +35…+50%, areštas `40% + Heat/2` (maks. 80%), areštinėje 3× ilgiau nei po sukimo. **Atsitraukti** galima bet kada tarp etapų: Heat +5%, pasiruošimas prarandamas.
+6. Bendra sėkmė rodoma iš anksto (patikrinimai su signalizacijos šansu × kovų Monte Carlo). Pradžios žaidėjui (be įrangos) T1 apsauga ~0% – pirma reikia sustiprėti.
 
 Heat savaime krenta 1% / 3 min. AP +1 / 3 min (maks. 20). HP +1% / 2 min ne kovoje.
 
@@ -182,4 +202,5 @@ Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai 
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `heists.test.js` – pasiruošimas, etapai, signalizacija, grobis, žlugimas + areštas, etapo praleidimas, atvėsimas, vienas vienu metu.
 - `web.test.js` – registracija, 5 meniu, visi 16 vietovių ekranai su breadcrumb, kova per HTTP.

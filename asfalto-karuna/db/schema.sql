@@ -86,6 +86,16 @@ CREATE TABLE IF NOT EXISTS missions (
   PRIMARY KEY (user_id, day, template_id)
 );
 
+-- Planuoti apiplėšimai: pasiruošimas, eiga (stage -1 = nevyksta), atvėsimas
+CREATE TABLE IF NOT EXISTS player_heists (
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  heist_id        TEXT    NOT NULL,
+  preps           TEXT    NOT NULL DEFAULT '[]',
+  stage           INTEGER NOT NULL DEFAULT -1,
+  cooldown_until  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, heist_id)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

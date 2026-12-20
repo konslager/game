@@ -76,10 +76,11 @@ function locRow(l) {
     : `<a class="loc" href="/l/${l.id}"><span>${l.icon} ${esc(l.name)}<div class="mute">${esc(l.blurb)}</div></span><span>›</span></a>`;
 }
 
-export function mapPage({ p, map, flash, events, battle }) {
+export function mapPage({ p, map, flash, events, battle, heist = null }) {
   const body = `
     ${p.jailedMs > 0 ? `<a class="loc" href="/jail" style="border-color:var(--red)"><span>🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</span><span>›</span></a>` : ''}
     ${battle ? `<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk į areną</span><span>›</span></a>` : ''}
+    ${heist ? `<a class="loc" href="/h/${heist.id}" style="border-color:var(--acc)"><span>🎯 Vyksta apiplėšimas: ${esc(heist.name)}</span><span>›</span></a>` : ''}
     ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
     ${hpRegenNote(p)}
     <h1>Miestas</h1>
@@ -100,30 +101,30 @@ export function districtPage({ p, d, flash }) {
 }
 
 // ── Vietovės mygtukai su kaina ir tikimybe ──
-export function optionCard(o, locId, ret = '') {
+export function optionCard(o, locId, ret = '', action = `/l/${locId}/do`) {
   const c = o.cost ?? {};
   const chips = [];
   if (c.ap) chips.push(`<span class="chip ap">⚡ ${c.ap} AP</span>`);
   if (c.cash) chips.push(`<span class="chip cash">$ ${c.cash}</span>`);
   if (c.scrap) chips.push(`<span class="chip scrap">⚙ ${c.scrap} Scrap</span>`);
   if (c.heat) chips.push(`<span class="chip ${c.heat > 0 ? 'heat-up' : 'heat-down'}">🔥 ${c.heat > 0 ? '+' : ''}${c.heat}%</span>`);
-  if (o.chance != null) chips.push(`<span class="chip ${o.chance >= 0.7 ? 'ch-hi' : o.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">${o.fight ? 'laimėjimas ~' : 'sėkmė '}${pct(o.chance)}</span>`);
+  if (o.chance != null) chips.push(`<span class="chip ${o.chance >= 0.7 ? 'ch-hi' : o.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">${o.chanceLabel ?? (o.fight ? 'laimėjimas ~' : 'sėkmė ')}${pct(o.chance)}</span>`);
   if (o.arrest) chips.push(`<span class="chip ch-lo">🚔 nesėkmės atveju areštas ${pct(o.arrest)} (${o.jailMin} min.)</span>`);
   if (o.gain) chips.push(`<span class="chip gain">→ ${esc(o.gain)}</span>`);
-  return `<div class="opt"><form method="post" action="/l/${locId}/do">
+  return `<div class="opt"><form method="post" action="${action}">
     <input type="hidden" name="key" value="${esc(o.key)}">${ret ? `<input type="hidden" name="ret" value="${esc(ret)}">` : ''}
     <div class="hd"><span><b>${esc(o.label)}</b>${o.sub ? `<div class="mute">${esc(o.sub)}</div>` : ''}</span>
     <button ${o.disabled ? 'disabled' : ''}>${o.fight ? 'Kovoti' : 'Daryti'}</button></div>
     <div class="chips">${chips.join('')}</div>${o.disabled && o.reason ? `<div class="reason">${esc(o.reason)}</div>` : ''}</form></div>`;
 }
 
-function groupOptions(opts, locId, ret) {
+function groupOptions(opts, locId, ret, action) {
   const groups = new Map();
   for (const o of opts) {
     if (!groups.has(o.group)) groups.set(o.group, []);
     groups.get(o.group).push(o);
   }
-  return [...groups].map(([g, list]) => `<h2>${esc(g)}</h2>${list.map((o) => optionCard(o, locId, ret)).join('')}`).join('');
+  return [...groups].map(([g, list]) => `<h2>${esc(g)}</h2>${list.map((o) => optionCard(o, locId, ret, action)).join('')}`).join('');
 }
 
 export function locationPage({ p, loc, lock, opts, flash, extra = '' }) {
@@ -144,6 +145,37 @@ export function hubListPage({ p, title, active, sections, flash, intro = '' }) {
       ${s.lock ? `<div class="lock">🔒 ${esc(s.lock)}</div>` : s.opts.map((o) => optionCard(o, s.loc.id, `/${active}`)).join('')}
       ${s.more ? `<a href="/l/${s.loc.id}" class="mute">Daugiau →</a>` : ''}</div>`).join('')}`;
   return layout({ title, body, p, active, crumbs: [{ label: 'Miestas', href: '/map' }, { label: title, href: `/${active}` }], flash });
+}
+
+// ── Planuoti apiplėšimai ──
+export function heistLinks(list) {
+  if (!list.length) return '';
+  return `<div class="list">${list.map(({ heist: h, stage, preps, cooldownMs }) => {
+    const st = stage >= 0 ? `vyksta: etapas ${stage + 1}/${h.stages.length}` : cooldownMs > 0 ? `atvėsta ${Math.ceil(cooldownMs / 60_000)} min.` : preps ? `paruošta ${preps}/${h.prep.length}` : 'planuoti';
+    return `<a class="loc" href="/h/${h.id}" ${stage >= 0 ? 'style="border-color:var(--acc)"' : ''}><span>${h.icon} <b>${esc(h.name)}</b> <span class="mute">· ${st}</span></span><span>›</span></a>`;
+  }).join('')}</div>`;
+}
+
+export function heistPage({ p, v, flash }) {
+  const h = v.heist;
+  const running = v.st.stage >= 0;
+  const stageRows = v.stages.map((s) => {
+    const mark = s.skipped ? '⏭' : s.done ? '✔' : s.current ? '▶' : '·';
+    const what = s.type === 'check' ? `patikrinimas, sėkmė ${pct(s.chance)}` : `kova su „${esc(s.enemyObj.name)}“, laimėjimas ~${pct(s.chance)}`;
+    return `<div class="turn" style="${s.current ? 'color:var(--acc)' : s.skipped || s.done ? 'opacity:.6' : ''}">${mark} ${s.index + 1}. <b>${esc(s.name)}</b>
+      <div class="mute">${s.skipped ? 'praleista dėl pasiruošimo' : what}</div></div>`;
+  }).join('');
+  const body = `<h1>${h.icon} ${esc(h.name)}</h1><div class="mute">${esc(h.blurb)}</div>
+    <div class="card">
+      <div>Grobis: <b>$${h.reward.cash[0]}–${h.reward.cash[1]}</b> · +${h.reward.rep} Rep · +${h.reward.rep * 2} XP</div>
+      <div class="mute">Bendra sėkmė (įvertis): <b>${pct(v.overall)}</b> · signalizacija: „${esc(v.alarm.name)}“ (laimėjimas ~${pct(v.alarmWin)}, Heat +10%)</div>
+      <div class="mute">Pavyks: Heat +${h.heat.success}% · nepavyks: Heat +${h.heat.fail}%, areštas ${pct(Math.min(0.8, 0.4 + (p.heat + h.heat.fail) / 200))} · atvėsimas ${h.cooldownH} val.</div>
+      ${running ? '<div style="color:var(--acc)">🎯 Apiplėšimas vyksta. HP tarp etapų neatsistato, klinika uždaryta.</div>' : ''}
+      ${!running && v.cooldownMs > 0 ? `<div class="lock">⏳ Per karšta – kitas bandymas po ${Math.ceil(v.cooldownMs / 60_000)} min.</div>` : ''}
+    </div>
+    <h2>Etapai</h2><div class="card log">${stageRows}</div>
+    ${groupOptions(v.options, v.loc.id, '', `/h/${h.id}/do`)}`;
+  return layout({ title: h.name, body, p, active: 'hustles', crumbs: [...breadcrumb(v.loc.id), { label: h.name, href: `/h/${h.id}` }], flash });
 }
 
 // ── Kova ──
@@ -178,10 +210,11 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
   const crumbs = arena ? [...breadcrumb(arena.id), { label: 'Kova', href: '/battle' }] : [{ label: 'Miestas', href: '/map' }, { label: 'Kova', href: '/battle' }];
   const active = battle.status === 'active';
   const acts = getAvailableActions(battle, battle.player);
-  const modeTxt = { bet: `statymas $${battle.meta.bet ?? 0}`, velvet: `Velvet serija ${battle.meta.stage}/3`, ambush: 'PASALA – bėgti negalima', boss: 'BOSO KOVA', arena: 'arena' }[battle.meta.mode] ?? '';
+  const modeTxt = { bet: `statymas $${battle.meta.bet ?? 0}`, velvet: `Velvet serija ${battle.meta.stage}/3`, ambush: 'PASALA – bėgti negalima', boss: 'BOSO KOVA', arena: 'arena', heist: `🎯 apiplėšimas: ${battle.meta.heistName ?? ''}${battle.meta.alarm ? ' · signalizacija' : ''}` }[battle.meta.mode] ?? '';
   const result = !active ? `<div class="card" style="border-color:${battle.status === 'won' ? 'var(--grn)' : 'var(--red)'}">
       <b>${{ won: '🏆 PERGALĖ', lost: '💀 PRALAIMĖJIMAS', draw: '🤝 LYGIOSIOS' }[battle.status]}</b><div>${esc(battle.result ?? '')}</div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.velvet_stage ? '<a class="btn" href="/l/velvet">Kita Velvet kova →</a>' : ''}
+      ${battle.meta.mode === 'heist' ? `<a class="btn" href="/h/${esc(battle.meta.heistId)}">${battle.status === 'won' ? 'Tęsti apiplėšimą →' : 'Į apiplėšimo planą'}</a>` : ''}
       ${arena ? `<a class="btn" href="/l/${arena.id}">Atgal į ${esc(arena.name)}</a>` : ''}<a class="btn" style="background:var(--card2);color:var(--txt)" href="/map">Žemėlapis</a></div></div>` : '';
   const body = `<h1>⚔ ${esc(battle.player.name)} vs ${esc(battle.enemy.name)}</h1>
     <div class="mute">Ėjimas ${battle.turn}/30 · ${esc(modeTxt)}</div>
