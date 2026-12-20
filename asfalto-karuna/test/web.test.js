@@ -92,3 +92,11 @@ test('apiplėšimai: T1 planas atsidaro, aukštesnių Tier – 404; Sukimuose ir
   assert.equal(r.status, 303);
   assert.match(decodeURIComponent(r.headers.get('location')), /Paruošta|kovą/);
 });
+
+test('NPC: vietovėje yra žmogus, jo puslapis atsidaro; aukštesnio Tier – 404', async () => {
+  assert.match(await (await get('/l/nelegali-klinika')).text(), /href="\/n\/ruta"/);
+  const html = await (await get('/n/ruta')).text();
+  assert.match(html, /Daktarė Rūta/);
+  assert.match(html, /action="\/n\/ruta\/do"/);
+  for (const id of ['lola', 'greta', 'klemensas', 'nera']) assert.equal((await get(`/n/${id}`)).status, 404, id);
+});

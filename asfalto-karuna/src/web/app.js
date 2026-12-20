@@ -3,6 +3,7 @@ import { createSession, destroySession, userFromSession } from '../auth.js';
 import { getDistrict, getLocation } from '../data/locations.js';
 import { GameError } from '../game/game.js';
 import { getHeist } from '../data/heists.js';
+import { getNpc, npcAt } from '../data/npcs.js';
 import * as V from './views.js';
 
 const COOKIE = 'ak_sid';
@@ -90,7 +91,9 @@ export function createApp(game) {
       ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
     }[loc.type] ?? '';
     const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
-    res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra: (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra }));
+    const npc = npcAt(loc.id);
+    const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
+    res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra }));
   });
 
   app.post('/l/:id/do', auth, act((req, res) => {
@@ -107,6 +110,17 @@ export function createApp(game) {
   app.post('/h/:id/do', auth, act((req, res) => {
     const r = game.heistPerform(req.user.id, req.params.id, String(req.body.key ?? ''));
     back(res, r.redirect ?? `/h/${req.params.id}`, { m: r.msg });
+  }));
+
+  app.get('/n/:id', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    const n = getNpc(req.params.id);
+    if (!n || !game.npcVisible(p, n)) return res.status(404).send(notFound(p, 'Tokio žmogaus nėra'));
+    res.send(V.npcPage({ p, v: game.npcView(p, n), flash: req.flash }));
+  });
+  app.post('/n/:id/do', auth, act((req, res) => {
+    const r = game.npcPerform(req.user.id, req.params.id, String(req.body.key ?? ''));
+    back(res, r.redirect ?? `/n/${req.params.id}`, { m: r.msg });
   }));
 
   // ── 5 meniu ekranai ──
@@ -141,7 +155,7 @@ export function createApp(game) {
 
   app.get('/missions', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    res.send(V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), flash: req.flash }));
+    res.send(V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), npcQuests: game.npcQuestList(p), flash: req.flash }));
   });
   app.post('/missions/claim', auth, act((req, res) => back(res, '/missions', { m: game.claimMission(req.user.id, String(req.body.id)).msg })));
 

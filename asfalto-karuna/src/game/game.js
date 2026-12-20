@@ -9,6 +9,7 @@ import { DISTRICTS, LOCATIONS, getDistrict, getLocation } from '../data/location
 import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
 import { activitiesAt } from '../data/activities.js';
 import { HEISTS, getHeist, heistsAt } from '../data/heists.js';
+import { NPCS, getNpc, npcAt, PERK_TRUST, TALK_TRUST_CAP, MAX_TRUST, LINE_ORDER } from '../data/npcs.js';
 import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
 import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
@@ -343,7 +344,7 @@ export class Game {
 
   // ── Sukimai / kontraktai / įtaka ──
   activityOption(p, a) {
-    const chance = R.successChance(a, p);
+    const chance = Math.min(0.95, R.successChance(a, p) + this.npcPerk(p.user_id, 'hustle', a.location));
     const fmtHeat = (h) => (h > 0 ? `+${h}` : `${h}`);
     return {
       key: `do:${a.id}`,
@@ -420,8 +421,10 @@ export class Game {
   // ── Klinika ──
   opts_clinic(p) {
     const missing = p.maxHp - p.hp;
-    const partial = R.clinicPartial(p.heat);
-    const full = R.clinicFull(missing, p.heat);
+    const disc = 1 - this.npcPerk(p.user_id, 'clinic');
+    const partial0 = R.clinicPartial(p.heat);
+    const partial = { ...partial0, cash: Math.round(partial0.cash * disc) };
+    const full = Math.round(R.clinicFull(missing, p.heat) * disc);
     const note = R.healPriceMult(p.heat) > 1 ? ' (Heat ≥40%: +25% kaina)' : '';
     const heist = this.activeHeist(p.user_id);
     const series = p.velvet_stage > 0 || !!heist;
@@ -436,11 +439,12 @@ export class Game {
   }
 
   // ── Parduotuvės ──
-  buyGearOption(p, g) {
+  buyGearOption(p, g, loc = null) {
+    const price = Math.round(g.price * (1 - (loc ? this.npcPerk(p.user_id, 'shop', loc.id) : 0)));
     return {
       key: `buy:${g.id}`, group: g.slot === 'weapon' ? 'Ginklai' : 'Šarvai', label: g.name,
       sub: `${g.slot === 'weapon' ? `+${g.bonus} WeaponBonus` : `+${g.bonus} DEF`} · Tier ${g.tier}`,
-      cost: { cash: g.price }, chance: 1,
+      cost: { cash: price }, chance: 1,
       disabled: g.tier > p.tier, reason: g.tier > p.tier ? `Reikia Tier ${g.tier}` : null,
       run: (pl) => {
         this.db.prepare('INSERT INTO inventory (user_id, item_id) VALUES (?, ?)').run(pl.user_id, g.id);
@@ -450,7 +454,7 @@ export class Game {
   }
 
   opts_pawnshop(p, loc) {
-    const buy = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g));
+    const buy = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g, loc));
     const sell = this.gearOf(p.user_id).map((it) => ({
       key: `sell:${it.id}`, group: 'Parduoti', label: `Parduoti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
       sub: it.equipped ? 'Šiuo metu užsidėtas' : '', gain: `+$${sellPrice(it.def, it.level)}`, chance: 1,
@@ -472,7 +476,7 @@ export class Game {
         return { msg: `Nusipirkai: ${c.name}.` };
       },
     }));
-    const gear = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g));
+    const gear = GEAR.filter((g) => g.shop === loc.id).map((g) => this.buyGearOption(p, g, loc));
     const dismantle = this.gearOf(p.user_id).filter((it) => !it.equipped).map((it) => ({
       key: `scrap:${it.id}`, group: 'Išardyti į Scrap', label: `Išardyti ${it.def.name}${it.level ? ` +${it.level}` : ''}`,
       gain: `+${scrapValue(it.def, it.level)} Scrap`, chance: 1,
@@ -487,7 +491,8 @@ export class Game {
   }
 
   opts_gym(p) {
-    const c = R.trainCost(p.trains);
+    const c0 = R.trainCost(p.trains);
+    const c = { ...c0, cash: Math.round(c0.cash * (1 - this.npcPerk(p.user_id, 'train'))) };
     return Object.entries(R.TRAIN_STATS).map(([stat, label]) => ({
       key: `train:${stat}`, group: 'Treniruotės', label: `${label}: ${p[stat]} → ${p[stat] + 1}`,
       sub: stat === 'vit' ? `MaxHP ${p.maxHp} → ${R.maxHp(p.vit + 1)}` : stat === 'agi' ? 'Kritinis smūgis +1%, sukimų sėkmė +0.5%' : stat === 'str' ? 'Žala +1' : 'Gaunama žala -0.6',
@@ -709,6 +714,7 @@ export class Game {
         }
       }
       this.bumpMission(p, 'win_fight', 1);
+      this.bumpMission(p, `beat:${enemy.id}`, 1);
     } else if (battle.status === 'lost') {
       p.losses += 1;
       const loss = Math.floor(p.cash * R.LOSS_CASH_PENALTY);
@@ -763,7 +769,7 @@ export class Game {
     return new Set(h.prep.filter((x) => x.skip !== undefined && st.preps.includes(x.id)).map((x) => x.skip));
   }
   heistPrepBonus(h, st) {
-    return h.prep.filter((x) => x.bonus && st.preps.includes(x.id)).reduce((a, x) => a + x.bonus, 0);
+    return h.prep.filter((x) => x.bonus && st.preps.includes(x.id)).reduce((a, x) => a + x.bonus, 0) + this.npcPerk(st.user_id, 'heist', h.id);
   }
 
   /** Etapų sąrašas su tikimybėmis + bendras sėkmės įvertis. */
@@ -951,6 +957,159 @@ export class Game {
     return pre + this.heistAdvance(p, h, st);
   }
 
+  // ════════════════ NPC ════════════════
+  npcRel(userId, npcId) {
+    return this.db.prepare('SELECT * FROM npc_rel WHERE user_id = ? AND npc_id = ?').get(userId, npcId)
+      ?? { user_id: userId, npc_id: npcId, trust: 0, talk_trust: 0, step: 0, accepted: 0, progress: 0, talked_day: '' };
+  }
+  saveNpcRel(r) {
+    this.db.prepare(`INSERT INTO npc_rel (user_id, npc_id, trust, talk_trust, step, accepted, progress, talked_day) VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(user_id, npc_id) DO UPDATE SET trust = excluded.trust, talk_trust = excluded.talk_trust, step = excluded.step,
+        accepted = excluded.accepted, progress = excluded.progress, talked_day = excluded.talked_day`)
+      .run(r.user_id, r.npc_id, r.trust, r.talk_trust, r.step, r.accepted, r.progress, r.talked_day);
+  }
+
+  /** Suminė NPC nauda (perk) šiam žaidėjui: tipas + (nebūtinai) taikinys. */
+  npcPerk(userId, type, target = null) {
+    let v = 0;
+    for (const n of NPCS) {
+      if (n.perk?.type !== type || (n.perk.target && n.perk.target !== target)) continue;
+      if (this.npcRel(userId, n.id).trust >= PERK_TRUST) v += n.perk.value;
+    }
+    return v;
+  }
+
+  npcVisible(p, n) {
+    return !this.districtLock(p, getDistrict(getLocation(n.location).district));
+  }
+  npcsFor(p) { return NPCS.filter((n) => this.npcVisible(p, n)); }
+
+  /** Replika pagal žaidėjo būseną; kitaip – rotuojama kas dieną. */
+  npcLine(p, n, rel = this.npcRel(p.user_id, n.id)) {
+    const cond = {
+      jailFresh: p.arrests > 0 && p.jailedMs <= 0 && this.now() - p.jailed_until < 30 * 60_000,
+      heatHigh: p.heat >= 70,
+      hpLow: p.hp < p.maxHp * 0.35,
+      broke: p.cash < 50,
+      rich: p.cash >= 1000 * p.tier,
+      friend: rel.trust >= PERK_TRUST,
+      newbie: p.level <= 2,
+    };
+    for (const k of LINE_ORDER) if (cond[k] && n.lines[k]?.length) return n.lines[k][hash(`${p.user_id}:${n.id}:${this.day()}:${k}`) % n.lines[k].length];
+    const d = n.lines.default ?? ['…'];
+    return d[hash(`${p.user_id}:${n.id}:${this.day()}`) % d.length];
+  }
+
+  npcQuest(n, rel) { return n.quests[rel.step] ?? null; }
+
+  /** Trumpa santrauka nuorodai (vietovės puslapis, Misijos). */
+  npcSummary(p, n) {
+    const rel = this.npcRel(p.user_id, n.id);
+    const q = this.npcQuest(n, rel);
+    const ready = q && rel.accepted && (q.kind === 'deliver' || rel.progress >= q.target);
+    const badge = !q ? '' : ready ? '✔ galima atsiimti' : rel.accepted ? `užduotis ${Math.min(rel.progress, q.target)}/${q.target}` : '❗ turi užduotį';
+    return { npc: n, rel, quest: q, ready, badge, line: this.npcLine(p, n, rel) };
+  }
+
+  /** Užduotys, kurias verta matyti Misijų ekrane: priimtos arba laukiančios. */
+  npcQuestList(p) {
+    return this.npcsFor(p).map((n) => this.npcSummary(p, n)).filter((s) => s.quest && (s.rel.accepted || s.rel.trust > 0 || s.rel.talked_day));
+  }
+
+  npcView(p, n) {
+    const rel = this.npcRel(p.user_id, n.id);
+    return { npc: n, rel, quest: this.npcQuest(n, rel), line: this.npcLine(p, n, rel), loc: getLocation(n.location),
+      perkActive: !!n.perk && rel.trust >= PERK_TRUST, options: this.npcOptions(p, n, rel), done: rel.step >= n.quests.length };
+  }
+
+  npcOptions(p, n, rel) {
+    const opts = [];
+    const day = this.day();
+    const talkGain = rel.talk_trust < TALK_TRUST_CAP && rel.trust < MAX_TRUST;
+    opts.push({
+      key: 'talk', group: 'Pokalbis', label: '💬 Pasikalbėti', sub: 'Kartą per dieną – patarimas.' + (talkGain ? ' Pažintis +1.' : ''),
+      gain: talkGain ? '+1 pažintis' : 'patarimas',
+      disabled: rel.talked_day === day, reason: rel.talked_day === day ? 'Šiandien jau kalbėjotės – grįžk rytoj' : null,
+      run: () => {
+        const r = this.npcRel(p.user_id, n.id);
+        r.talked_day = day;
+        if (r.talk_trust < TALK_TRUST_CAP && r.trust < MAX_TRUST) { r.talk_trust++; r.trust++; }
+        this.saveNpcRel(r);
+        const tip = n.tips.length ? n.tips[hash(`${p.user_id}:${n.id}:${day}:tip`) % n.tips.length] : this.npcLine(p, n, r);
+        return { msg: `${n.name}: „${tip}“` };
+      },
+    });
+    const q = this.npcQuest(n, rel);
+    if (q) {
+      const rw = q.reward;
+      const gain = [rw.cash && `+$${rw.cash}`, rw.rep && `+${rw.rep} Rep · +${rw.rep * R.XP_PER_REP} XP`, rw.scrap && `+${rw.scrap} Scrap`,
+        rw.heat && `Heat ${rw.heat}%`, rw.trust && `+${rw.trust} pažintis`].filter(Boolean).join(' · ');
+      if (!rel.accepted) {
+        opts.push({ key: 'accept', group: 'Užduotis', label: `📜 Priimti: ${q.name}`, sub: q.text, gain,
+          run: () => {
+            const r = this.npcRel(p.user_id, n.id);
+            r.accepted = 1; r.progress = 0;
+            this.saveNpcRel(r);
+            return { msg: `Užduotis priimta: ${q.name}` };
+          } });
+      } else {
+        const deliver = q.kind === 'deliver';
+        const ready = deliver || rel.progress >= q.target;
+        opts.push({ key: 'claim', group: 'Užduotis', label: `${deliver ? '📦 Atiduoti' : '🏁 Atsiskaityti'}: ${q.name}`,
+          sub: `${q.text}${deliver ? '' : ` Progresas ${Math.min(rel.progress, q.target)}/${q.target}.`}`,
+          cost: deliver ? { ...q.deliver } : {}, gain,
+          disabled: !ready, reason: ready ? null : `Dar nepadaryta (${Math.min(rel.progress, q.target)}/${q.target})`,
+          run: (pl) => this.npcComplete(pl, n, q) });
+      }
+    }
+    const loc = getLocation(n.location);
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })), this.locationLock(p, loc));
+  }
+
+  npcComplete(p, n, q) {
+    const rw = q.reward;
+    if (rw.cash) this.earn(p, rw.cash);
+    if (rw.rep) { p.rep += rw.rep; this.gainXp(p, rw.rep * R.XP_PER_REP); }
+    if (rw.scrap) p.scrap += rw.scrap;
+    if (rw.heat) this.changeHeat(p, rw.heat);
+    const r = this.npcRel(p.user_id, n.id);
+    const before = r.trust;
+    r.trust = Math.min(MAX_TRUST, r.trust + (rw.trust ?? 0));
+    r.step += 1; r.accepted = 0; r.progress = 0;
+    this.saveNpcRel(r);
+    const perkNow = n.perk && before < PERK_TRUST && r.trust >= PERK_TRUST ? ` · 🤝 atrakinta: ${n.perk.text}` : '';
+    const msg = `✔ ${n.name}: „${q.name}“ įvykdyta${rw.cash ? `, +$${rw.cash}` : ''}${rw.rep ? `, +${rw.rep} Rep` : ''}${perkNow}`;
+    this.event(p.user_id, msg);
+    return { msg };
+  }
+
+  npcPerform(userId, npcId, key) {
+    const n = getNpc(npcId) ?? fail('Tokio žmogaus nėra');
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      if (!this.npcVisible(p, n)) fail('Tokio žmogaus nėra');
+      const opt = this.npcOptions(p, n, this.npcRel(userId, n.id)).find((o) => o.key === key) ?? fail('Toks veiksmas negalimas');
+      if (opt.disabled) fail(opt.reason ?? 'Negalima');
+      if (opt.cost.ap || opt.cost.cash || opt.cost.scrap) this.pay(p, opt.cost);
+      const result = opt.run(p) ?? {};
+      this.savePlayer(p);
+      return { ok: true, ...result };
+    });
+  }
+
+  /** Priimtų NPC užduočių progresas – tas pats įvykių kanalas kaip dienos misijų. */
+  bumpNpc(p, kind, amount) {
+    for (const n of NPCS) {
+      const idx = n.quests.findIndex((q) => q.kind === kind);
+      if (idx < 0) continue;
+      for (let i = idx; i < n.quests.length; i++) {
+        if (n.quests[i].kind !== kind) continue;
+        this.db.prepare('UPDATE npc_rel SET progress = MIN(?, progress + ?) WHERE user_id = ? AND npc_id = ? AND step = ? AND accepted = 1')
+          .run(n.quests[i].target, amount, p.user_id, n.id, i);
+      }
+    }
+  }
+
   // ════════════════ Misijos ir reitingas ════════════════
   day() { return new Date(this.now()).toISOString().slice(0, 10); }
 
@@ -968,6 +1127,7 @@ export class Game {
   }
 
   bumpMission(p, kind, amount) {
+    this.bumpNpc(p, kind, amount);
     const day = this.day();
     for (const tpl of MISSION_TEMPLATES.filter((m) => m.kind === kind)) {
       this.db.prepare('UPDATE missions SET progress = MIN(?, progress + ?) WHERE user_id = ? AND day = ? AND template_id = ? AND claimed = 0')

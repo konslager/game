@@ -39,6 +39,7 @@ asfalto-karuna/
 │  ├─ data/                   ← statinis turinys (versijuojamas su kodu)
 │  │  ├─ locations.js         Miestas → 4 rajonai → 16 vietovių, breadcrumb
 │  │  ├─ enemies.js           15 priešų + 4 pasalos + apiplėšimų apsauga/policija
+│  │  ├─ npcs.js              16 NPC (po vieną vietovėje): replikos, patarimai, užduotys, nauda
 │  │  ├─ heists.js            4 planuoti apiplėšimai (po vieną Tier)
 │  │  ├─ activities.js        sukimai, kontraktai, įtakos veiklos
 │  │  ├─ items.js             įranga, consumable, modų kainos
@@ -63,6 +64,7 @@ asfalto-karuna/
 | `consumables` | kovos daiktų kiekiai |
 | `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
+| `npc_rel` | NPC pažintis (pasitikėjimas), užduočių grandinės etapas ir progresas, paskutinis pokalbis |
 | `player_heists` | apiplėšimų pasiruošimas (JSON), eigos etapas (-1 = nevyksta), atvėsimas |
 | `events` | naujienų srautas žemėlapyje |
 
@@ -107,6 +109,15 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
 
 **Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
+
+## NPC (`src/data/npcs.js`)
+
+Kiekvienoje vietovėje – savas žmogus (vietovės puslapio viršuje, `/n/:id`); matomi tik atrakintų rajonų žmonės.
+
+- **Replikos** keičiasi pagal būseną: ką tik iš areštinės, Heat ≥70%, mažai HP, be pinigų, turtingas, draugas, naujokas; kitaip – kasdien kita.
+- **Pokalbis** kartą per dieną: patarimas apie mechaniką ir +1 pažintis, bet pokalbiais daugiausia 2 – toliau tik užduotimis.
+- **Užduočių grandinė** (2–3 kiekvienam): priimi → progresas skaičiuojamas tik po priėmimo (kovos, konkretus priešas, sukimai, blokai, uždarbis, treniruotės, Scrap, kontraktai, apiplėšimai) arba „atnešk“ ($ / Scrap). Atlygis: $, Rep/XP, kartais -Heat, +pažintis. Aktyvios matomos Misijos/Top ekrane.
+- **Nauda nuo 4 pažinties**: Rūta -20% gydymas, Algis -15% treniruotės, Elijus / Šešiapirštis -10% įranga, Žiogas / Ramūnas +5% sukimams savo vietoje, Greta / Vaitkus +5% atitinkamo apiplėšimo patikrinimams.
 
 ## Planuoti apiplėšimai (`src/data/heists.js`)
 
@@ -202,5 +213,6 @@ Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai 
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `npcs.test.js` – duomenys, matomumas, replikos pagal būseną, pokalbio limitai, užduočių eiga, „atnešk“, perk'ai.
 - `heists.test.js` – pasiruošimas, etapai, signalizacija, grobis, žlugimas + areštas, etapo praleidimas, atvėsimas, vienas vienu metu.
 - `web.test.js` – registracija, 5 meniu, visi 16 vietovių ekranai su breadcrumb, kova per HTTP.

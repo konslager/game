@@ -4,6 +4,7 @@ import { initSql, openBrowserDb } from './db.js';
 import { Game, GameError } from '../src/game/game.js';
 import { getDistrict, getLocation } from '../src/data/locations.js';
 import { getHeist } from '../src/data/heists.js';
+import { getNpc, npcAt } from '../src/data/npcs.js';
 import * as V from '../src/web/views.js';
 import schema from './schema.js';
 
@@ -73,7 +74,14 @@ function view(route) {
         ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
       }[loc.type] ?? '';
       const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
-      return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
+    const npc = npcAt(loc.id);
+    const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
+      return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
+    }
+    case 'n': {
+      const n = getNpc(b);
+      if (!n || !game.npcVisible(p, n)) return notFound(p, 'Tokio žmogaus nėra');
+      return V.npcPage({ p, v: game.npcView(p, n), flash });
     }
     case 'h': {
       const h = getHeist(b);
@@ -99,7 +107,7 @@ function view(route) {
     case 'jail':
       return V.jailPage({ p, jail: game.jailInfo(p), flash });
     case 'missions':
-      return V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), flash });
+      return V.missionsPage({ p, missions: game.missions(p), ranking: game.ranking(), npcQuests: game.npcQuestList(p), flash });
     case 'battle': {
       const row = game.activeBattleRow(userId) ?? game.lastBattleRow(userId);
       if (!row) { flash = { e: 'Kovos nėra – išsirink priešą.' }; return view('/fights'); }
@@ -116,6 +124,11 @@ function action(route, body) {
   if (m) {
     const r = game.perform(userId, m[1], String(body.key ?? ''));
     return [r.redirect ?? body.ret ?? `/l/${m[1]}`, { m: r.msg }];
+  }
+  const nm = route.match(/^\/n\/([^/]+)\/do$/);
+  if (nm) {
+    const r = game.npcPerform(userId, nm[1], String(body.key ?? ''));
+    return [r.redirect ?? `/n/${nm[1]}`, { m: r.msg }];
   }
   const hm = route.match(/^\/h\/([^/]+)\/do$/);
   if (hm) {
@@ -163,7 +176,7 @@ function submit(route, body) {
   } catch (e) {
     if (!(e instanceof GameError) && !/ištvermės|baigta|panaudojai|Nežinomas veiksmas/.test(e.message)) console.error(e);
     try { db.exec('ROLLBACK'); } catch { /* jau atšaukta */ }
-    go(body.ret ?? (/^\/[lh]\//.test(route) ? route.replace(/\/do$/, '') : path), { e: e.message });
+    go(body.ret ?? (/^\/[lhn]\//.test(route) ? route.replace(/\/do$/, '') : path), { e: e.message });
   }
 }
 

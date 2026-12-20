@@ -147,6 +147,31 @@ export function hubListPage({ p, title, active, sections, flash, intro = '' }) {
   return layout({ title, body, p, active, crumbs: [{ label: 'Miestas', href: '/map' }, { label: title, href: `/${active}` }], flash });
 }
 
+// ── NPC ──
+export function npcCard(s) {
+  if (!s) return '';
+  const n = s.npc;
+  return `<a class="loc npc" href="/n/${n.id}" ${s.ready ? 'style="border-color:var(--grn)"' : !s.rel.accepted && s.quest ? 'style="border-color:var(--acc)"' : ''}>
+    <span><span style="font-size:20px">${n.icon}</span> <b>${esc(n.name)}</b> <span class="mute">· ${esc(n.role)}</span>
+    <div class="mute" style="font-style:italic">„${esc(s.line)}“</div>${s.badge ? `<div style="font-size:12px;color:${s.ready ? 'var(--grn)' : 'var(--acc)'}">${esc(s.badge)}</div>` : ''}</span><span>›</span></a>`;
+}
+
+export function npcPage({ p, v, flash }) {
+  const n = v.npc;
+  const hearts = Array.from({ length: 10 }, (_, i) => (i < v.rel.trust ? '●' : '○')).join('');
+  const q = v.quest;
+  const body = `<h1>${n.icon} ${esc(n.name)}</h1><div class="mute">${esc(n.role)} · ${esc(v.loc.name)}</div>
+    <div class="card"><div style="font-style:italic">„${esc(v.line)}“</div></div>
+    <div class="card"><div>Pažintis: <b style="letter-spacing:1px">${hearts}</b> ${v.rel.trust}/10</div>
+      ${n.perk ? `<div class="${v.perkActive ? '' : 'mute'}">${v.perkActive ? '🤝' : '🔒'} Nuo 4: ${esc(n.perk.text)}${v.perkActive ? ' – veikia' : ''}</div>` : ''}
+      <div class="mute" style="font-size:12px">Pokalbiai duoda iki 2 pažinties, toliau – tik užduotys.</div></div>
+    ${q ? `<div class="card"><b>📜 ${esc(q.name)}</b> <span class="mute">(${v.rel.step + 1}/${n.quests.length})</span><div class="mute">${esc(q.text)}</div>
+      ${v.rel.accepted && q.kind !== 'deliver' ? `<div>${Math.min(v.rel.progress, q.target)}/${q.target}</div>${bar(v.rel.progress, q.target)}` : ''}</div>`
+      : `<div class="card mute">✔ Visos ${esc(n.name)} užduotys atliktos.</div>`}
+    ${groupOptions(v.options, v.loc.id, '', `/n/${n.id}/do`)}`;
+  return layout({ title: n.name, body, p, active: 'map', crumbs: [...breadcrumb(v.loc.id), { label: n.name, href: `/n/${n.id}` }], flash });
+}
+
 // ── Planuoti apiplėšimai ──
 export function heistLinks(list) {
   if (!list.length) return '';
@@ -257,11 +282,12 @@ export function charPage({ p, gear, consumables, flash }) {
   return layout({ title: 'Veikėjas', body, p, active: 'char', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Veikėjas', href: '/char' }], flash });
 }
 
-export function missionsPage({ p, missions, ranking, flash }) {
+export function missionsPage({ p, missions, ranking, flash, npcQuests = [] }) {
   const body = `<h1>🏆 Misijos</h1><div class="mute">Atsinaujina kas parą (UTC).</div>
     ${missions.map((m) => `<div class="opt"><form method="post" action="/missions/claim"><div class="hd">
       <span><b>${esc(m.tpl.name)}</b><div class="mute">${Math.min(m.progress, m.tpl.target)}/${m.tpl.target} · +$${m.tpl.reward.cash}, +${m.tpl.reward.rep} Rep</div>${bar(m.progress, m.tpl.target)}</span>
       <button name="id" value="${m.template_id}" ${m.claimed || m.progress < m.tpl.target ? 'disabled' : ''}>${m.claimed ? '✔' : 'Atsiimti'}</button></div></form></div>`).join('')}
+    ${npcQuests.length ? `<h2>Žmonių užduotys</h2>${npcQuests.map(npcCard).join('')}` : ''}
     <h2>Miesto Top</h2><div class="card"><table><tr><th>#</th><th>Vardas</th><th>Rangas</th><th>Rep</th><th>W</th></tr>
     ${ranking.map((r) => `<tr style="${r.user_id === p.user_id ? 'color:var(--acc)' : ''}"><td>${r.pos}</td><td>${r.crowned ? '👑 ' : ''}${esc(r.username)}</td><td>${esc(r.rank)}</td><td>${r.rep}</td><td>${r.wins}</td></tr>`).join('')}</table></div>`;
   return layout({ title: 'Misijos/Top', body, p, active: 'missions', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Misijos/Top', href: '/missions' }], flash });

@@ -96,6 +96,19 @@ CREATE TABLE IF NOT EXISTS player_heists (
   PRIMARY KEY (user_id, heist_id)
 );
 
+-- NPC pažintys: pasitikėjimas, užduočių grandinės eiga, paskutinio pokalbio diena
+CREATE TABLE IF NOT EXISTS npc_rel (
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  npc_id      TEXT    NOT NULL,
+  trust       INTEGER NOT NULL DEFAULT 0,
+  talk_trust  INTEGER NOT NULL DEFAULT 0,
+  step        INTEGER NOT NULL DEFAULT 0,
+  accepted    INTEGER NOT NULL DEFAULT 0,
+  progress    INTEGER NOT NULL DEFAULT 0,
+  talked_day  TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (user_id, npc_id)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
