@@ -18,7 +18,7 @@ const MENU = [
 
 function statusBar(p) {
   return `<div class="status"><div class="row">
-    <div>❤ <b>${p.hp}</b>/${p.maxHp}${bar(p.hp, p.maxHp)}</div>
+    <div title="HP atsistato +${p.hpRegen} kas 2 min (ne kovoje)">❤ <b>${p.hp}</b>/${p.maxHp}${bar(p.hp, p.maxHp)}</div>
     <div>⚡ <b>${p.ap}</b>/20</div>
     <div>$ <b>${p.cash}</b></div>
     <div>★ <b>${p.rep}</b></div>
@@ -48,6 +48,12 @@ ${p ? `<nav class="menu"><div class="row">${MENU.map((m) => `<a href="${m.href}"
 </body></html>`;
 }
 
+/** HP regen informacija: kiek laukti iki pilno HP. */
+export function hpRegenNote(p) {
+  if (p.hp >= p.maxHp) return '';
+  return `<div class="card mute">❤ HP atsistato pats: +${p.hpRegen} kas 2 min. (ne kovoje) – pilnas po ~${p.hpFullMin} min.${p.hpFightMin ? ` Kovai pakaks po ~${p.hpFightMin} min.` : ''} Greičiau – Nelegali klinika.</div>`;
+}
+
 // ── Auth ──
 export function loginPage(flash) {
   return layout({ title: 'Prisijungti', flash, body: `
@@ -75,6 +81,7 @@ export function mapPage({ p, map, flash, events, battle }) {
     ${p.jailedMs > 0 ? `<a class="loc" href="/jail" style="border-color:var(--red)"><span>🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</span><span>›</span></a>` : ''}
     ${battle ? `<a class="loc" href="/battle" style="border-color:var(--red)"><span>⚔ Vyksta kova – grįžk į areną</span><span>›</span></a>` : ''}
     ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
+    ${hpRegenNote(p)}
     <h1>Miestas</h1>
     ${map.map((d) => `<div class="card ${d.lock ? 'locked' : ''}">
       <div class="t"><a href="/d/${d.id}"><b>${d.tier}. ${esc(d.name)}</b></a><span class="mute">Tier ${d.tier} · ${esc(d.short)}</span></div>
@@ -195,6 +202,7 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
 export function charPage({ p, gear, consumables, flash }) {
   const pts = p.stat_points;
   const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">Lygis ${p.level} · ${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
+    ${hpRegenNote(p)}
     <h2>Lygis</h2><div class="card">XP: <b>${p.xp}</b> / ${p.xpNext}${bar(p.xp, p.xpNext, 'xp')}
       <div class="mute" style="margin-top:6px">XP gauni už pergales (Rep × 2), sukimus ir misijas; už pralaimėjimą – 20%. Kiekvienas lygis – 2 stato taškai. Bokso salė (Tier 2) – papildomas kėlimas už AP ir $.</div></div>
     ${pts ? `<h2>Laisvi stato taškai: ${pts}</h2>${Object.entries(TRAIN_STATS).map(([k, l]) => `<div class="opt"><form method="post" action="/char/stat"><div class="hd">

@@ -66,6 +66,7 @@ function view(route) {
       const extra = {
         bank: `<div class="card">Banke: <b>$${p.bank}</b> · grynieji: <b>$${p.cash}</b></div>`,
         modShop: `<div class="card">Scrap: <b>${p.scrap}</b></div>`,
+        clinic: V.hpRegenNote(p),
         gym: `<div class="card mute">Treniruočių atlikta: ${p.trains}. Kaina kyla ~15% po kiekvienos.</div>`,
         betArena: '<div class="card mute">Statymas nuskaičiuojamas prieš kovą. Laimėjus – statymas × koeficientas + įprastas atlygis.</div>',
         ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',

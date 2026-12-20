@@ -92,6 +92,13 @@ export class Game {
     p.heatLevel = R.heatLevel(p.heat);
     p.jailedMs = Math.max(0, p.jailed_until - this.now());
     p.xpNext = R.xpToNext(p.level);
+    // HP regen ne kovoje: +1% MaxHP kas 2 min – kiek liko laukti
+    p.hpRegen = Math.ceil(p.maxHp * 0.01);
+    const sinceTick = Math.max(0, this.now() - p.hp_at);
+    const minsTo = (target) => (p.hp >= target ? 0
+      : Math.ceil((Math.ceil((target - p.hp) / p.hpRegen) * R.HP_REGEN_MS - sinceTick) / 60_000));
+    p.hpFullMin = minsTo(p.maxHp);
+    p.hpFightMin = minsTo(Math.ceil(p.maxHp * R.MIN_FIGHT_HP));
     p.tier = Math.max(...DISTRICTS.filter((d) => this.districtLock(p, d) === null).map((d) => d.tier));
     return p;
   }
@@ -240,7 +247,7 @@ export class Game {
       else if (c.ap && p.ap < c.ap) o.reason = `Trūksta AP (${p.ap}/${c.ap})`;
       else if (c.cash && p.cash < c.cash) o.reason = `Trūksta $ (${p.cash}/${c.cash})`;
       else if (c.scrap && p.scrap < c.scrap) o.reason = `Trūksta Scrap (${p.scrap}/${c.scrap})`;
-      else if (o.fight && !o.noHpCheck && p.hp < p.maxHp * R.MIN_FIGHT_HP) o.reason = `Per mažai HP kovai (reikia ≥${Math.ceil(p.maxHp * R.MIN_FIGHT_HP)}) – užsuk į kliniką`;
+      else if (o.fight && !o.noHpCheck && p.hp < p.maxHp * R.MIN_FIGHT_HP) o.reason = `Per mažai HP kovai (reikia ≥${Math.ceil(p.maxHp * R.MIN_FIGHT_HP)}) – palauk ~${p.hpFightMin} min. arba užsuk į kliniką`;
       o.disabled = !!o.reason;
     }
     return opts;

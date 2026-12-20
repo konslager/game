@@ -315,3 +315,18 @@ test('pralaimėjus gaunama tik 20% XP', () => {
   game.battleAct(id, 'heal');
   assert.equal(game.getPlayer(id).xp, Math.round(18 * R.XP_PER_REP * R.LOSS_XP_SHARE));
 });
+
+test('HP atsistato savaime ne kovoje (+1% MaxHP / 2 min) ir rodomas laukimo laikas', () => {
+  const { game, id, set, advance } = setup();
+  set({ hp: 50 });
+  let p = game.getPlayer(id);
+  assert.equal(p.hpRegen, 2);
+  assert.equal(p.hpFullMin, 60); // 60 HP / 2 = 30 tick'ų × 2 min
+  advance(20 * 60_000);
+  p = game.getPlayer(id);
+  assert.equal(p.hp, 70);
+  assert.equal(p.hpFullMin, 40);
+  set({ hp: 10 });
+  const o = opt(game, game.getPlayer(id), 'kiemu-narvas', 'fight:sunekas');
+  assert.match(o.reason, /palauk ~\d+ min/);
+});
