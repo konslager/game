@@ -10,6 +10,7 @@ import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
 import { activitiesAt } from '../data/activities.js';
 import { HEISTS, getHeist, heistsAt } from '../data/heists.js';
 import { RIVAL_GANGS, TERRITORIES, getRivalGang, getTerritory, territoriesIn } from '../data/gangs.js';
+import { RECOVERY, WORKPLACES, CHARITY, SHADOW_LEVELS, getWorkplace } from '../data/life.js';
 import { NPCS, getNpc, npcAt, PERK_TRUST, TALK_TRUST_CAP, MAX_TRUST, LINE_ORDER } from '../data/npcs.js';
 import { GEAR, CONSUMABLES, UPGRADE, getGear, getConsumable, itemBonus, sellPrice, scrapValue } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
@@ -23,7 +24,7 @@ const winCache = new Map();
 export class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
 const fmtMin = (ms) => { const m = Math.ceil(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} val. ${m % 60} min.` : `${m} min.`; };
-const PLAYER_COLS = ['hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
+const PLAYER_COLS = ['vardas', 'crime', 'crime_at', 'sleep_until', 'slept_at', 'exposed_until', 'hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
   'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'level', 'xp', 'stat_points', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
 
 export class Game {
@@ -77,6 +78,7 @@ export class Game {
     tick('ap', 'ap_at', R.AP_REGEN_MS, (n) => { p.ap = Math.min(R.AP_MAX, p.ap + n); });
     if (p.ap >= R.AP_MAX) p.ap_at = t;
     tick('heat', 'heat_at', R.HEAT_DECAY_MS, (n) => { p.heat = Math.max(0, p.heat - n); });
+    tick('crime', 'crime_at', R.SHADOW.decayMs, (n) => { p.crime = Math.max(0, p.crime - n); });
     tick('hp', 'hp_at', R.HP_REGEN_MS, (n) => {
       if (!inBattle) p.hp = Math.min(R.maxHp(p.vit), p.hp + Math.ceil(R.maxHp(p.vit) * 0.01) * n);
     });
@@ -96,6 +98,11 @@ export class Game {
     p.rank = R.rankOf(p.rep, !!p.crowned);
     p.heatLevel = R.heatLevel(p.heat);
     p.jailedMs = Math.max(0, p.jailed_until - this.now());
+    p.sleepMs = Math.max(0, p.sleep_until - this.now());
+    p.exposedMs = Math.max(0, p.exposed_until - this.now());
+    p.cover = p.exposedMs > 0 ? 0 : R.SHADOW.cover(p.vardas);
+    p.exposeRisk = p.exposedMs > 0 ? 0 : R.SHADOW.exposeRisk(p.crime, p.vardas);
+    p.shadow = [...SHADOW_LEVELS].reverse().find((l) => p.crime >= l.min);
     p.xpNext = R.xpToNext(p.level);
     // HP regen ne kovoje: +1% MaxHP kas 2 min – kiek liko laukti
     p.hpRegen = Math.ceil(p.maxHp * 0.01);
@@ -206,6 +213,7 @@ export class Game {
     const dLock = this.districtLock(p, getDistrict(loc.district));
     if (dLock) return dLock;
     if (loc.legal && R.legalBlocked(p.heat)) return `Per karšta: Heat ${p.heat}% ≥ 70% – legalios vietovės uždarytos`;
+    if (loc.legal && p.exposedMs > 0) return `Po skandalo legalios vietos tavęs nepriima (dar ${Math.ceil(p.exposedMs / 60_000)} min.)`;
     return null;
   }
 
@@ -254,6 +262,7 @@ export class Game {
       if (lock) o.reason = lock;
       else if (active) o.reason = 'Pirma užbaik aktyvią kovą';
       else if (p.jailedMs > 0) o.reason = `Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – sumokėk užstatą arba palauk`;
+      else if (p.sleepMs > 0) o.reason = `Miegi dar ${Math.ceil(p.sleepMs / 60_000)} min.`;
       else if (c.ap && p.ap < c.ap) o.reason = `Trūksta AP (${p.ap}/${c.ap})`;
       else if (c.cash && p.cash < c.cash) o.reason = `Trūksta $ (${p.cash}/${c.cash})`;
       else if (c.scrap && p.scrap < c.scrap) o.reason = `Trūksta Scrap (${p.scrap}/${c.scrap})`;
@@ -353,10 +362,11 @@ export class Game {
       key: `do:${a.id}`,
       group: a.legal ? 'Kontraktai' : 'Sukimai',
       label: a.name,
-      arrest: a.legal ? 0 : R.arrestChance(p.heat + a.heat.fail),
+      arrest: a.legal ? 0 : R.arrestChance(p.heat + a.heat.fail) * (1 - p.cover),
+      expose: a.legal ? 0 : R.SHADOW.exposeRisk(p.crime + R.SHADOW.gain.hustle, p.vardas) * (p.exposedMs > 0 ? 0 : 1),
       jailMin: R.JAIL.minutes(getDistrict(getLocation(a.location).district).tier),
       sub: `Rizika: ${a.risk}. Nesėkmė: ${a.fail.fine[1] ? `bauda $${a.fail.fine[0]}–${a.fail.fine[1]}` : ''}${a.fail.fine[1] && a.fail.hp[1] ? ', ' : ''}${a.fail.hp[1] ? `-${a.fail.hp[0]}–${a.fail.hp[1]} HP` : ''}, Heat ${fmtHeat(a.heat.fail)}%.${!a.legal && R.ambushChance(p.heat + a.heat.success) ? ' ⚠ 20% pasala!' : ''}`,
-      cost: { ap: a.ap, heat: a.heat.success },
+      cost: { ap: a.ap, heat: a.legal ? a.heat.success : this.crimeHeat(p, a.heat.success) },
       gain: `$${a.reward.cash[0]}–${a.reward.cash[1]} · +${a.reward.rep} Rep · +${a.reward.rep * R.XP_PER_REP} XP${a.reward.scrap ? ` · ${a.reward.scrap[0]}–${a.reward.scrap[1]} Scrap` : ''}`,
       chance,
       run: (pl) => this.doActivity(pl, a, chance),
@@ -385,8 +395,10 @@ export class Game {
       msg = `✘ ${a.name} nepavyko${fine ? `: bauda $${fine}` : ''}${hp ? `, -${hp} HP` : ''}, Heat ${a.heat.fail > 0 ? '+' : ''}${a.heat.fail}%`;
     }
     this.event(p.user_id, msg);
-    const raid = this.changeHeat(p, ok ? a.heat.success : a.heat.fail);
-    if (!ok && !raid && !a.legal && rng() < R.arrestChance(p.heat)) {
+    const raid = this.changeHeat(p, a.legal ? (ok ? a.heat.success : a.heat.fail) : this.crimeHeat(p, ok ? a.heat.success : a.heat.fail));
+    if (a.legal) { if (ok) this.gainVardas(p, R.SHADOW.contractVardas); }
+    else msg += this.crimeAct(p, ok ? R.SHADOW.gain.hustle : R.SHADOW.gain.hustleFail);
+    if (!ok && !raid && !a.legal && rng() < R.arrestChance(p.heat) * (1 - p.cover)) {
       const tier = getDistrict(getLocation(a.location).district).tier;
       const min = R.JAIL.minutes(tier);
       p.jailed_until = this.now() + min * 60_000;
@@ -885,7 +897,9 @@ export class Game {
     const skipped = this.heistSkipped(h, st);
     while (skipped.has(st.stage)) st.stage++;
     this.saveHeistState(st);
-    this.changeHeat(p, h.heat.success);
+    this.changeHeat(p, this.crimeHeat(p, h.heat.success));
+    const sc = this.crimeAct(p, R.SHADOW.gain.heistStart);
+    if (sc) this.event(p.user_id, sc.replace(/^ · /, ''));
     this.event(p.user_id, `🎯 Pradėtas apiplėšimas „${h.name}“.`);
     return { msg: `🎯 ${h.name}: pradėta. Pirmas etapas – ${h.stages[st.stage].name}.` };
   }
@@ -928,6 +942,8 @@ export class Game {
     st.cooldown_until = this.now() + h.cooldownH * 3_600_000;
     this.saveHeistState(st);
     this.bumpMission(p, 'heist', 1);
+    const scandal = this.crimeAct(p, R.SHADOW.gain.heistDone);
+    if (scandal) this.event(p.user_id, scandal.replace(/^ · /, ''));
     const msg = `💰 APIPLĖŠIMAS PAVYKO! +$${cash}, +${h.reward.rep} Rep, +${xp} XP${ups ? ` · ⬆ LYGIS ${p.level}!` : ''}`;
     this.event(p.user_id, `${h.name}: ${msg}`);
     return msg;
@@ -937,10 +953,11 @@ export class Game {
     st.stage = -1; st.preps = [];
     st.cooldown_until = this.now() + h.cooldownH * 3_600_000;
     this.saveHeistState(st);
-    const raid = this.changeHeat(p, h.heat.fail);
+    const raid = this.changeHeat(p, this.crimeHeat(p, h.heat.fail));
+    this.crimeAct(p, R.SHADOW.gain.heistFail);
     let msg = `✘ Apiplėšimas „${h.name}“ žlugo. Heat +${h.heat.fail}%`;
     if (raid) msg += ` · 🚨 REIDAS! -$${raid.lost}`;
-    else if (this.rng() < R.HEIST.arrestChance(p.heat)) {
+    else if (this.rng() < R.HEIST.arrestChance(p.heat) * (1 - p.cover)) {
       const min = R.JAIL.minutes(h.tier) * h.jailMult;
       p.jailed_until = this.now() + min * 60_000;
       p.arrests += 1;
@@ -960,6 +977,125 @@ export class Game {
     if (battle.meta.alarm) { this.changeHeat(p, R.HEIST.alarmHeat); pre = `atsikovojai (Heat +${R.HEIST.alarmHeat}%) · `; }
     return pre + this.heistAdvance(p, h, st);
   }
+
+  // ════════════════ Vardas, Šešėlis, kasdienybė ════════════════
+  /** Heat už nusikaltimą, sumažintas viešo įvaizdžio priedangos. */
+  crimeHeat(p, h) { return h > 0 ? Math.round(h * (1 - (p.cover ?? 0))) : h; }
+
+  gainVardas(p, v) {
+    const g = p.exposedMs > 0 ? Math.floor(v / 2) : v;
+    p.vardas = Math.min(R.VARDAS_MAX, p.vardas + g);
+    return g;
+  }
+
+  /** Nusikaltimas kaupiasi šešėlyje. Labai aukštas šešėlis su silpnu Vardu gali atsiskleisti (skandalas). */
+  crimeAct(p, amount) {
+    p.crime += amount;
+    if (p.exposedMs > 0) return '';
+    const risk = R.SHADOW.exposeRisk(p.crime, p.vardas);
+    if (!risk || this.rng() >= risk) return '';
+    const S = R.SHADOW.scandal;
+    const lost = p.vardas - Math.floor(p.vardas / 2);
+    p.vardas -= lost;
+    p.crime = Math.max(0, p.crime - S.crimeDrop);
+    p.exposed_until = this.now() + S.hours * 3_600_000;
+    p.exposedMs = S.hours * 3_600_000;
+    p.cover = 0;
+    this.changeHeat(p, S.heat);
+    const msg = `📰 SKANDALAS! Laikraščiai sužinojo, kuo užsiimi: Vardas -${lost}, Heat +${S.heat}%, ${S.hours} val. legalios vietos tavęs nepriima.`;
+    this.event(p.user_id, msg);
+    return ` · ${msg}`;
+  }
+
+  dailyCount(userId, key) {
+    return this.db.prepare('SELECT count FROM player_daily WHERE user_id = ? AND day = ? AND key = ?').get(userId, this.day(), key)?.count ?? 0;
+  }
+  dailyBump(userId, key) {
+    this.db.prepare(`INSERT INTO player_daily (user_id, day, key, count) VALUES (?,?,?,1)
+      ON CONFLICT(user_id, day, key) DO UPDATE SET count = count + 1`).run(userId, this.day(), key);
+  }
+
+  lifeOptions(p) {
+    const opts = [];
+    const hpLocked = this.activeHeist(p.user_id) ? 'Vyksta apiplėšimas – ne laikas ilsėtis' : p.velvet_stage > 0 ? 'Vyksta Velvet serija – ne laikas ilsėtis' : null;
+    for (const r of RECOVERY.filter((x) => !x.minTier || p.tier >= x.minTier)) {
+      const cost = Object.fromEntries(Object.entries(r.cost).map(([k, v]) => [k, r.tierMult ? v * p.tier : v]));
+      const hp = Math.round(p.maxHp * r.hpPct);
+      const used = r.limit ? this.dailyCount(p.user_id, `rest:${r.id}`) : 0;
+      const o = {
+        key: `rest:${r.id}`, group: 'Poilsis', label: `${r.icon} ${r.name}`, sub: r.sub, cost,
+        gain: [r.ap && `+${r.ap} AP`, hp && `+${hp} HP`, r.vardas && `+${r.vardas} Vardas`].filter(Boolean).join(' · ') + (r.limit ? ` · šiandien ${used}/${r.limit}` : ''),
+        run: (pl) => {
+          pl.ap = Math.min(R.AP_MAX, pl.ap + r.ap);
+          pl.hp = Math.min(pl.maxHp, pl.hp + hp);
+          if (r.vardas) this.gainVardas(pl, r.vardas);
+          if (r.limit) this.dailyBump(pl.user_id, `rest:${r.id}`);
+          if (r.sleepMin) { pl.sleep_until = this.now() + r.sleepMin * 60_000; pl.slept_at = this.now(); }
+          return { msg: r.sleepMin ? `😴 Užmigai ${r.sleepMin} min. AP ${pl.ap}, HP ${pl.hp}/${pl.maxHp}.` : `${r.name}: AP ${pl.ap}, HP ${pl.hp}/${pl.maxHp}.` };
+        },
+      };
+      const cdMs = r.cooldownH ? p.slept_at + r.cooldownH * 3_600_000 - this.now() : 0;
+      if (r.limit && used >= r.limit) o.reason = 'Šiandien jau užteks – grįžk rytoj';
+      else if (cdMs > 0) o.reason = `Dar neužmigsi – po ${Math.ceil(cdMs / 60_000)} min.`;
+      else if (hp && hpLocked) o.reason = hpLocked;
+      else if (p.ap >= R.AP_MAX && p.hp >= p.maxHp) o.reason = 'Esi pilnai pailsėjęs';
+      o.disabled = !!o.reason;
+      opts.push(o);
+    }
+    const ch = { cash: CHARITY.cash(p.tier) };
+    const usedCh = this.dailyCount(p.user_id, 'charity');
+    opts.push({
+      key: 'charity', group: 'Labdara', label: '🎗 Paaukoti viešai', sub: 'Nuotrauka su čekiu laikraštyje. Priedanga šešėliui.',
+      cost: ch, gain: `+${CHARITY.vardas} Vardas`,
+      disabled: usedCh >= CHARITY.limit, reason: usedCh >= CHARITY.limit ? 'Šiandien jau aukojai' : null,
+      run: (pl) => { const g = this.gainVardas(pl, CHARITY.vardas); this.dailyBump(pl.user_id, 'charity'); return { msg: `Paaukojai $${ch.cash}. Vardas +${g}.` }; },
+    });
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })));
+  }
+
+  jobRank(w, shifts) {
+    let r = w.ranks[0];
+    for (const x of w.ranks) if (shifts >= x[1]) r = x;
+    const next = w.ranks.find((x) => x[1] > shifts) ?? null;
+    return { name: r[0], mult: r[2], next };
+  }
+  jobShifts(userId, wid) {
+    return this.db.prepare('SELECT shifts FROM player_jobs WHERE user_id = ? AND workplace_id = ?').get(userId, wid)?.shifts ?? 0;
+  }
+  workplacesFor(p) { return WORKPLACES.filter((w) => !this.districtLock(p, getDistrict(w.district))); }
+
+  workOptions(p) {
+    const opts = this.workplacesFor(p).map((w) => {
+      const shifts = this.jobShifts(p.user_id, w.id);
+      const rank = this.jobRank(w, shifts);
+      const half = p.exposedMs > 0 ? 0.5 : 1;
+      const pay = Math.round(w.pay * rank.mult * half);
+      const vard = p.exposedMs > 0 ? Math.floor(w.vardas / 2) : w.vardas;
+      const o = {
+        key: `shift:${w.id}`, group: `${getDistrict(w.district).tier}. ${getDistrict(w.district).name}`,
+        label: `${w.icon} ${w.name} – ${rank.name}`,
+        sub: `${w.blurb} Pamainų: ${shifts}${rank.next ? ` · „${rank.next[0]}“ po ${rank.next[1] - shifts}` : ' · aukščiausios pareigos'}${half < 1 ? ' · po skandalo moka perpus' : ''}`,
+        cost: { ap: w.ap, heat: w.heat }, gain: `+$${pay} · +${vard} Vardas`,
+        run: (pl) => {
+          this.earn(pl, pay);
+          const g = this.gainVardas(pl, w.vardas);
+          this.changeHeat(pl, w.heat);
+          this.db.prepare(`INSERT INTO player_jobs (user_id, workplace_id, shifts) VALUES (?,?,1)
+            ON CONFLICT(user_id, workplace_id) DO UPDATE SET shifts = shifts + 1`).run(pl.user_id, w.id);
+          const nr = this.jobRank(w, shifts + 1);
+          const promo = nr.name !== rank.name ? ` · ⬆ PAAUKŠTINIMAS: ${nr.name}!` : '';
+          if (promo) this.event(pl.user_id, `${w.name}: paaukštintas iki „${nr.name}“.`);
+          return { msg: `${w.name}: pamaina atidirbta. +$${pay}, Vardas +${g}${promo}` };
+        },
+      };
+      if (w.req?.vardas && p.vardas < w.req.vardas) { o.disabled = true; o.reason = `Nesamdo: reikia Vardo ${w.req.vardas} (turi ${p.vardas})`; }
+      return o;
+    });
+    return this.validate(p, opts.map((o) => ({ cost: {}, ...o })));
+  }
+
+  lifePerform(userId, key) { return this.performBuilt(userId, (p) => this.lifeOptions(p), key); }
+  workPerform(userId, key) { return this.performBuilt(userId, (p) => this.workOptions(p), key); }
 
   // ════════════════ Gaujos ir teritorijos ════════════════
   gangOf(userId) {
@@ -1071,7 +1207,8 @@ export class Game {
         gain: `teritorija · +$${t.income}/val. · +${R.GANG.captureRep(rival.tier)} Rep`,
         chance: this.estimateWin(p, enemy), fight: true,
         run: (pl) => {
-          this.changeHeat(pl, R.GANG.attackHeat);
+          this.changeHeat(pl, this.crimeHeat(pl, R.GANG.attackHeat));
+          this.crimeAct(pl, R.SHADOW.gain.turfAttack);
           return this.startBattle(pl, this.territoryEnemy(pl, t).enemy, 'territory', { territoryId: t.id, territoryName: t.name });
         },
       };
@@ -1110,6 +1247,7 @@ export class Game {
     p.rep += rep;
     this.gainXp(p, rep * R.XP_PER_REP);
     this.bumpMission(p, 'territory', 1);
+    this.crimeAct(p, R.SHADOW.gain.turfCapture);
     let msg = `🏴 „${t.name}“ dabar tavo! +${rep} Rep`;
     if (this.districtControlled(p.user_id, t.district)) msg += ` · 👑 visas rajonas tavo: +10% pajamų, +5% sukimams`;
     if (territoriesIn(t.district).filter((x) => x.gang === t.gang).every((x) => this.ownedRow(p.user_id, x.id))) msg += ` · ${rival.name} sutriuškinti`;
@@ -1174,6 +1312,7 @@ export class Game {
       const now = this.now();
       this.db.prepare('INSERT INTO gangs (user_id, name, members, created_at, upkeep_at) VALUES (?,?,1,?,?)').run(userId, name, now, now);
       this.event(userId, `🏴 Įkūrei gaują „${name}“.`);
+      this.crimeAct(p, R.SHADOW.gain.gangFound);
       this.savePlayer(p);
       return { msg: `Gauja „${name}“ įkurta. Pirmas kovotojas – tavo pusbrolis.` };
     });

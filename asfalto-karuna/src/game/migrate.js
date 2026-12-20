@@ -5,6 +5,12 @@ const PLAYER_COLUMNS = {
   level: 'INTEGER NOT NULL DEFAULT 1',
   xp: 'INTEGER NOT NULL DEFAULT 0',
   stat_points: 'INTEGER NOT NULL DEFAULT 0',
+  vardas: 'INTEGER NOT NULL DEFAULT 0',        // viešas įvaizdis
+  crime: 'INTEGER NOT NULL DEFAULT 0',         // šešėlis (nusikalstamumas)
+  crime_at: 'INTEGER NOT NULL DEFAULT 0',
+  sleep_until: 'INTEGER NOT NULL DEFAULT 0',
+  slept_at: 'INTEGER NOT NULL DEFAULT 0',
+  exposed_until: 'INTEGER NOT NULL DEFAULT 0', // skandalas: iki kada
 };
 
 export function migrate(db) {

@@ -126,6 +126,21 @@ CREATE TABLE IF NOT EXISTS player_territories (
   PRIMARY KEY (user_id, territory_id)
 );
 
+-- Dienos limitai (maistas, gėrimai, labdara) ir darbo vietų karjera
+CREATE TABLE IF NOT EXISTS player_daily (
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day      TEXT    NOT NULL,
+  key      TEXT    NOT NULL,
+  count    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, day, key)
+);
+CREATE TABLE IF NOT EXISTS player_jobs (
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  workplace_id  TEXT    NOT NULL,
+  shifts        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, workplace_id)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

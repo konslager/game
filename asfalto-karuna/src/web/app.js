@@ -5,6 +5,7 @@ import { GameError } from '../game/game.js';
 import { getHeist } from '../data/heists.js';
 import { getNpc, npcAt } from '../data/npcs.js';
 import { getTerritory, territoriesIn, getRivalGang } from '../data/gangs.js';
+import { WORKPLACES } from '../data/life.js';
 import * as V from './views.js';
 
 const COOKIE = 'ak_sid';
@@ -74,7 +75,7 @@ export function createApp(game) {
     const p = game.getPlayer(req.user.id);
     const d = game.mapView(p).find((x) => x.id === req.params.id); // nematomi rajonai → 404
     if (!d) return res.status(404).send(notFound(p, 'Tokio rajono nėra'));
-    res.send(V.districtPage({ p, d, flash: req.flash, turf: d.lock ? [] : game.turfOf(p, d.id) }));
+    res.send(V.districtPage({ p, d, flash: req.flash, turf: d.lock ? [] : game.turfOf(p, d.id), work: d.lock ? [] : WORKPLACES.filter((w) => w.district === d.id) }));
   });
 
   app.get('/l/:id', auth, (req, res) => {
@@ -124,6 +125,16 @@ export function createApp(game) {
     back(res, r.redirect ?? `/n/${req.params.id}`, { m: r.msg });
   }));
 
+  app.get('/life', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.lifePage({ p, options: game.lifeOptions(p), flash: req.flash }));
+  });
+  app.post('/life/do', auth, act((req, res) => back(res, '/life', { m: game.lifePerform(req.user.id, String(req.body.key ?? '')).msg })));
+  app.get('/work', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.workPage({ p, options: game.workOptions(p), flash: req.flash }));
+  });
+  app.post('/work/do', auth, act((req, res) => back(res, '/work', { m: game.workPerform(req.user.id, String(req.body.key ?? '')).msg })));
   app.get('/g', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
     res.send(V.gangPage({ p, v: game.gangView(p), flash: req.flash }));
@@ -159,7 +170,7 @@ export function createApp(game) {
     const sections = game.sections(p, ['hustle', 'contracts', 'council']);
     res.send(V.hubListPage({
       p, title: 'Sukimai', active: 'hustles', sections, flash: req.flash,
-      intro: `<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}`,
+      intro: `<a class="loc" href="/work"><span>💼 Švarūs darbai – Darbo vietos</span><span>›</span></a><div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}`,
     }));
   });
 

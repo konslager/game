@@ -24,7 +24,10 @@ function statusBar(p) {
     <div>★ <b>${p.rep}</b></div>
     <div class="heat-${p.heatLevel.id}">🔥 <b>${p.heat}%</b></div>
     <div title="${esc(p.rank)}"><a href="/char" style="color:inherit">Lv <b>${p.level}</b>${p.stat_points ? ' <span style="color:var(--acc)">+' + p.stat_points + '</span>' : ''}</a>${bar(p.xp, p.xpNext, 'xp')}<div class="mute" style="font-size:10px;line-height:1.2">${esc(p.rank)}</div></div>
-  </div>${p.jailedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/jail" style="color:var(--red)">🚔 Areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – užstatas →</a></div>` : ''}</div>`;
+  </div>${p.jailedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/jail" style="color:var(--red)">🚔 Areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – užstatas →</a></div>` : ''}
+  ${p.sleepMs > 0 ? `<div class="row mute" style="display:block;margin-top:4px">😴 Miegi dar ${Math.ceil(p.sleepMs / 60_000)} min.</div>` : ''}
+  ${p.exposedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/life" style="color:var(--red)">📰 Skandalas – dar ${Math.ceil(p.exposedMs / 60_000)} min.</a></div>`
+    : p.exposeRisk > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/life" style="color:var(--acc)">🎭 Šešėlis gali atsiskleisti: ${pct(p.exposeRisk)} per nusikaltimą</a></div>` : ''}</div>`;
 }
 
 function crumbsHtml(crumbs) {
@@ -83,6 +86,8 @@ export function mapPage({ p, map, flash, events, battle, heist = null, gang = nu
     ${heist ? `<a class="loc" href="/h/${heist.id}" style="border-color:var(--acc)"><span>🎯 Vyksta apiplėšimas: ${esc(heist.name)}</span><span>›</span></a>` : ''}
     ${p.velvet_stage ? `<a class="loc" href="/l/velvet"><span>🍸 Velvet serija: kova ${p.velvet_stage}/3 laukia</span><span>›</span></a>` : ''}
     ${hpRegenNote(p)}
+    <div class="grid2" style="gap:6px"><a class="loc" href="/life"><span>🏠 Kasdienybė<div class="mute">poilsis, AP, HP</div></span><span>›</span></a>
+      <a class="loc" href="/work"><span>💼 Darbo vietos<div class="mute">švarūs pinigai, Vardas</div></span><span>›</span></a></div>
     <a class="loc" href="/g"><span>🏴 ${gang ? `<b>${esc(gang.gang.name)}</b> <span class="mute">· ${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · duoklė $${gang.pending}` : ''}</span>` : 'Gauja ir teritorijos'}</span><span>›</span></a>
     <h1>Miestas</h1>
     ${map.map((d) => `<div class="card ${d.lock ? 'locked' : ''}">
@@ -94,10 +99,11 @@ export function mapPage({ p, map, flash, events, battle, heist = null, gang = nu
   return layout({ title: 'Žemėlapis', body, p, active: 'map', crumbs: breadcrumb(null), flash });
 }
 
-export function districtPage({ p, d, flash, turf = [] }) {
+export function districtPage({ p, d, flash, turf = [], work = [] }) {
   const body = d.lock
     ? `<h1>🔒 ${d.tier}. ${esc(d.name)}</h1><div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div>`
     : `<h1>${d.tier}. ${esc(d.name)}</h1><div class="mute">${esc(d.blurb)}</div><div class="list">${d.locations.map(locRow).join('')}</div>
+      ${work.length ? `<h2>💼 Darbo vietos</h2><div class="list">${work.map((w) => `<a class="loc" href="/work"><span>${w.icon} <b>${esc(w.name)}</b><div class="mute">${esc(w.blurb)}</div></span><span>›</span></a>`).join('')}</div>` : ''}
       ${turf.length ? `<h2>🏴 Teritorijos</h2>${turfRows(turf)}` : ''}`;
   return layout({ title: d.name, body, p, active: 'map', crumbs: breadcrumb(d.id), flash });
 }
@@ -111,6 +117,7 @@ export function optionCard(o, locId, ret = '', action = `/l/${locId}/do`) {
   if (c.scrap) chips.push(`<span class="chip scrap">⚙ ${c.scrap} Scrap</span>`);
   if (c.heat) chips.push(`<span class="chip ${c.heat > 0 ? 'heat-up' : 'heat-down'}">🔥 ${c.heat > 0 ? '+' : ''}${c.heat}%</span>`);
   if (o.chance != null) chips.push(`<span class="chip ${o.chance >= 0.7 ? 'ch-hi' : o.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">${o.chanceLabel ?? (o.fight ? 'laimėjimas ~' : 'sėkmė ')}${pct(o.chance)}</span>`);
+  if (o.expose) chips.push(`<span class="chip ch-lo">📰 skandalo rizika ${pct(o.expose)}</span>`);
   if (o.arrest) chips.push(`<span class="chip ch-lo">🚔 nesėkmės atveju areštas ${pct(o.arrest)} (${o.jailMin} min.)</span>`);
   if (o.gain) chips.push(`<span class="chip gain">→ ${esc(o.gain)}</span>`);
   return `<div class="opt"><form method="post" action="${action}">
@@ -147,6 +154,34 @@ export function hubListPage({ p, title, active, sections, flash, intro = '' }) {
       ${s.lock ? `<div class="lock">🔒 ${esc(s.lock)}</div>` : s.opts.map((o) => optionCard(o, s.loc.id, `/${active}`)).join('')}
       ${s.more ? `<a href="/l/${s.loc.id}" class="mute">Daugiau →</a>` : ''}</div>`).join('')}`;
   return layout({ title, body, p, active, crumbs: [{ label: 'Miestas', href: '/map' }, { label: title, href: `/${active}` }], flash });
+}
+
+// ── Kasdienybė ir darbas ──
+export function shadowCard(p) {
+  const risk = p.exposeRisk;
+  return `<div class="card"><div class="grid2">
+      <div>🙂 Vardas: <b>${p.vardas}</b><div class="mute" style="font-size:12px">kaip tave mato miestas</div>${bar(p.vardas, 1000, 'xp')}</div>
+      <div>🌑 Šešėlis: <b>${p.shadow.name}</b><div class="mute" style="font-size:12px">${p.crime} · matai tik tu</div>${bar(p.crime, 400)}</div></div>
+    <div class="mute" style="margin-top:6px">${esc(p.shadow.text)} Šešėlis blėsta -1 kas 20 min.</div>
+    <div style="margin-top:4px">Priedanga: <b>-${pct(p.cover)}</b> Heat ir arešto tikimybės nusikaltimams.</div>
+    ${p.exposedMs > 0 ? `<div class="reason">📰 Skandalas: dar ${Math.ceil(p.exposedMs / 60_000)} min. legalios vietos nepriima, darbai moka perpus, priedangos nėra.</div>`
+      : risk > 0 ? `<div class="reason">🎭 Atsiskleidimo rizika: ${pct(risk)} kiekvienam nusikaltimui. Kelk Vardą arba nurimk.</div>`
+      : '<div class="mute">Atsiskleisti gali tik labai aukštas šešėlis (150+), kai Vardas per silpnas.</div>'}</div>`;
+}
+
+export function lifePage({ p, options, flash }) {
+  const body = `<h1>🏠 Kasdienybė</h1><div class="mute">Ne vien gatvė: pailsėk, pavalgyk, pasirodyk viešai.</div>
+    ${shadowCard(p)}${hpRegenNote(p)}
+    ${groupOptions(options, 'life', '', '/life/do')}
+    <a class="loc" href="/work"><span>💼 Darbo vietos – švarūs pinigai ir Vardas</span><span>›</span></a>`;
+  return layout({ title: 'Kasdienybė', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Kasdienybė', href: '/life' }], flash });
+}
+
+export function workPage({ p, options, flash }) {
+  const body = `<h1>💼 Darbo vietos</h1><div class="mute">Legalus darbas visada pavyksta: mažina Heat, kelia Vardą. Kuo daugiau pamainų – tuo aukštesnės pareigos ir alga.</div>
+    <div class="card">🙂 Vardas: <b>${p.vardas}</b> · 🌑 ${esc(p.shadow.name)}${p.exposedMs > 0 ? ' · <span class="reason">📰 skandalas – alga perpus</span>' : ''}</div>
+    ${groupOptions(options, 'work', '', '/work/do')}`;
+  return layout({ title: 'Darbo vietos', body, p, active: 'hustles', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Darbo vietos', href: '/work' }], flash });
 }
 
 // ── Gaujos ir teritorijos ──
@@ -307,6 +342,7 @@ export function charPage({ p, gear, consumables, flash }) {
   const pts = p.stat_points;
   const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">Lygis ${p.level} · ${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
     ${hpRegenNote(p)}
+    <h2>Vardas ir Šešėlis</h2>${shadowCard(p)}
     <h2>Lygis</h2><div class="card">XP: <b>${p.xp}</b> / ${p.xpNext}${bar(p.xp, p.xpNext, 'xp')}
       <div class="mute" style="margin-top:6px">XP gauni už pergales (Rep × 2), sukimus ir misijas; už pralaimėjimą – 20%. Kiekvienas lygis – 2 stato taškai. Bokso salė (Tier 2) – papildomas kėlimas už AP ir $.</div></div>
     ${pts ? `<h2>Laisvi stato taškai: ${pts}</h2>${Object.entries(TRAIN_STATS).map(([k, l]) => `<div class="opt"><form method="post" action="/char/stat"><div class="hd">

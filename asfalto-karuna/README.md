@@ -39,6 +39,7 @@ asfalto-karuna/
 │  ├─ data/                   ← statinis turinys (versijuojamas su kodu)
 │  │  ├─ locations.js         Miestas → 4 rajonai → 16 vietovių, breadcrumb
 │  │  ├─ enemies.js           15 priešų + 4 pasalos + apiplėšimų apsauga/policija
+│  │  ├─ life.js              poilsis (AP/HP), 8 legalios darbo vietos, labdara, šešėlio lygiai
 │  │  ├─ gangs.js             4 varžovų gaujos, 12 teritorijų (po 3 rajone)
 │  │  ├─ npcs.js              16 NPC (po vieną vietovėje): replikos, patarimai, užduotys, nauda
 │  │  ├─ heists.js            4 planuoti apiplėšimai (po vieną Tier)
@@ -65,6 +66,8 @@ asfalto-karuna/
 | `consumables` | kovos daiktų kiekiai |
 | `battles` | pilna variklio būsena JSON; unikalus indeksas – maks. 1 aktyvi kova žaidėjui |
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
+| `player_daily` | dienos limitai (maistas, gėrimai, labdara) |
+| `player_jobs` | pamainos kiekvienoje darbo vietoje (karjera) |
 | `gangs` | žaidėjo gauja: pavadinimas, kovotojai, išlaikymo laikas |
 | `player_territories` | užimti kvartalai: įtvirtinimas, duoklės ir kitos kontratakos laikai |
 | `npc_rel` | NPC pažintis (pasitikėjimas), užduočių grandinės etapas ir progresas, paskutinis pokalbis |
@@ -112,6 +115,27 @@ Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais 
 | 100% | **REIDAS**: -30% grynųjų (bankas saugus), AP = 0, Heat → 25% |
 
 **Areštai**: nepavykus nelegaliam sukimui – areštas su tikimybe `10% + Heat/2` (maks. 60%, rodoma prie mygtuko): 5/10/15/20 min. areštinėje (pagal Tier), Heat -20%, vietovių veiksmai užblokuoti; galima sumokėti užstatą `100·Tier + 5·Heat`.
+
+## Kasdienybė, darbo vietos, Vardas ir Šešėlis (`src/data/life.js`)
+
+**🏠 Kasdienybė** (`/life`, žemėlapyje) – AP ir HP ne tik per laiką ir kliniką:
+
+| Veikla | Kaina | Duoda | Riba |
+|---|---|---|---|
+| 🛏 Pamiegoti | nemokamai, bet 20 min. nieko negali daryti | +8 AP, +50% HP | kas 3 val. |
+| 🌯 Kebabas | $20·Tier | +2 AP, +20% HP | 3 / d. |
+| ⚡ Energinis gėrimas | $35·Tier | +5 AP | 2 / d. |
+| 🧖 Pirtis (nuo T2) | $120·Tier | +4 AP, +60% HP, +2 Vardas | 1 / d. |
+| 🎗 Labdara | $100·Tier | +12 Vardas | 1 / d. |
+
+HP atstatymas uždarytas vykstant apiplėšimui ar Velvet serijai.
+
+**💼 Darbo vietos** (`/work`, Sukimai ir rajono puslapis) – po 2 kiekviename rajone: Picerija, Gyvūnų prieglauda, Uosto terminalas, Jaunimo sporto klubas, Restoranas, Labdaros fondas, Konsultacijų biuras, Miesto taryba. Pamaina visada pavyksta, kainuoja AP, moka $, kelia Vardą ir mažina Heat. Po 10 ir 25 pamainų – paaukštinimas (alga ×1.25 / ×1.5). Aukštesnės vietos reikalauja Vardo (30–300).
+
+**Dviguba reputacija:**
+- **Vardas** (0–1000) – kaip tave mato miestas: darbai, labdara, legalūs kontraktai. Duoda **priedangą**: iki -30% Heat ir arešto tikimybės už nusikaltimus.
+- **Šešėlis** (crime) – matai tik tu: sukimai +2/+3, apiplėšimai +10…+15, teritorijų puolimai, gaujos įkūrimas. Blėsta -1 kas 20 min. Lygiai: Švarus → Gandai (50) → Šešėlis (150) → Gatvės legenda (300).
+- **Skandalas**: tik kai šešėlis ≥150, kiekvienas nusikaltimas turi `(šešėlis − Vardas)/1000` (maks. 20%) riziką atsiskleisti: Vardas perpus, Heat +25%, 3 val. legalios vietos nepriima, darbai moka perpus, priedangos nėra. Jei Vardas ≥ šešėlis – rizikos nėra. Rizika rodoma prie mygtuko ir būsenos juostoje.
 
 ## Gaujos ir teritorijos (`src/data/gangs.js`)
 
@@ -228,6 +252,7 @@ Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai 
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.
+- `life.test.js` – maistas/gėrimai ir limitai, miegas su blokavimu, darbo karjera, Vardo reikalavimai, šešėlio kaupimas ir blėsimas, priedanga, skandalas, labdara.
 - `gangs.test.js` – įkūrimas, verbavimas, galios riba, nuslopinimas, užėmimas/pralaimėjimas, duoklė ir išlaikymas, kontratakos, įtvirtinimai, rajono kontrolė.
 - `npcs.test.js` – duomenys, matomumas, replikos pagal būseną, pokalbio limitai, užduočių eiga, „atnešk“, perk'ai.
 - `heists.test.js` – pasiruošimas, etapai, signalizacija, grobis, žlugimas + areštas, etapo praleidimas, atvėsimas, vienas vienu metu.

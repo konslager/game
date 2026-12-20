@@ -113,3 +113,14 @@ test('gauja ir teritorijos: puslapiai, T1 teritorijos rajone, aukštesnių – 4
   assert.equal(r.status, 303);
   assert.match(decodeURIComponent(r.headers.get("location")).replace(/\+/g, " "), /3 lygio/);
 });
+
+test('kasdienybė ir darbo vietos: puslapiai, nuorodos žemėlapyje', async () => {
+  const map = await (await get('/map')).text();
+  assert.match(map, /href="\/life"/);
+  assert.match(map, /href="\/work"/);
+  assert.match(await (await get('/life')).text(), /Pamiegoti guolyje.*|Kebabas/s);
+  const work = await (await get('/work')).text();
+  assert.match(work, /Picerija/);
+  assert.doesNotMatch(work, /Uosto krovos|Restoranas|Miesto taryba/);
+  assert.match(await (await get('/char')).text(), /Šešėlis/);
+});

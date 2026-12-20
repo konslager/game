@@ -39,6 +39,18 @@ export const arrestChance = (heat) => Math.min(0.6, 0.1 + heat / 200);   // 10% 
 export const JAIL = { minutes: (tier) => 5 * tier, heatDrop: 20 };      // T1 5 min … T4 20 min, Heat -20
 export const bailCost = (tier, heat) => 100 * tier + 5 * heat;
 
+// Vardas (viešas įvaizdis) ir Šešėlis (crime)
+export const VARDAS_MAX = 1000;
+export const SHADOW = {
+  decayMs: 20 * 60_000,                                   // šešėlis blėsta -1 kas 20 min.
+  gain: { hustle: 2, hustleFail: 3, heistStart: 10, heistDone: 10, heistFail: 15, turfAttack: 6, turfCapture: 4, gangFound: 10 },
+  contractVardas: 3,                                      // legalus kontraktas
+  exposeFrom: 150,                                        // tik labai aukštas šešėlis gali atsiskleisti
+  exposeRisk: (crime, vardas) => (crime < 150 ? 0 : Math.max(0, Math.min(0.2, (crime - vardas) / 1000))),
+  cover: (vardas) => Math.min(0.3, vardas / 1000),        // priedanga: -Heat ir -arešto tikimybė iki 30%
+  scandal: { heat: 25, hours: 3, crimeDrop: 50 },
+};
+
 // Gaujos ir teritorijos
 export const GANG = {
   foundLevel: 3, foundCost: 300,
