@@ -2,6 +2,9 @@
 const PLAYER_COLUMNS = {
   jailed_until: 'INTEGER NOT NULL DEFAULT 0', // areštinė: iki kada (ms), 0 = laisvas
   arrests: 'INTEGER NOT NULL DEFAULT 0',
+  level: 'INTEGER NOT NULL DEFAULT 1',
+  xp: 'INTEGER NOT NULL DEFAULT 0',
+  stat_points: 'INTEGER NOT NULL DEFAULT 0',
 };
 
 export function migrate(db) {

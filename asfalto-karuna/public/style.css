@@ -9,6 +9,7 @@ a{color:var(--acc);text-decoration:none}
 .bar{height:5px;background:#2a2f37;border-radius:3px;overflow:hidden;margin-top:2px}
 .bar>i{display:block;height:100%;background:var(--grn)}
 .bar.st>i{background:var(--blu)}
+.bar.xp>i{background:var(--acc)}
 .heat-normal{color:var(--grn)}.heat-warm{color:var(--acc)}.heat-hot{color:var(--org)}.heat-raid{color:var(--red)}
 nav.menu{position:fixed;bottom:0;left:0;right:0;z-index:5;background:#0a0c0f;border-top:1px solid var(--line)}
 nav.menu .row{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}

@@ -46,7 +46,7 @@ test('Tier 1 žaidėjas mato tik savo rajoną + kito rajono pavadinimą ir sąly
 
 test('atrakinus Tier 2 – matomas Tier 3 pavadinimas su sąlyga, Tier 4 – ne', () => {
   const { game, set } = setup();
-  const p = set({ rep: 400, bosses: ['gelezinis'] });
+  const p = set({ level: 20, rep: 400, bosses: ['gelezinis'] });
   assert.deepEqual(game.mapView(p).map((d) => d.id), ['t1', 't2', 't3']);
 });
 
@@ -86,7 +86,7 @@ test('areštas baigiasi savaime praėjus laikui; tikimybė rodoma prie mygtuko',
 
 test('rajono atrakinimas: reikia ir Rep, ir įveikto boso', () => {
   const { game, id, set } = setup();
-  set({ rep: 500 });
+  set({ level: 20, rep: 500 });
   assert.match(game.mapView(game.getPlayer(id))[1].lock, /Geležinis/);
   set({ hp: 999, vit: 50 });
   game.perform(id, 'kiemu-narvas', 'fight:gelezinis');
@@ -98,7 +98,7 @@ test('rajono atrakinimas: reikia ir Rep, ir įveikto boso', () => {
 
 test('kiekvienas mygtukas turi kainą ir (kur prasminga) tikimybę; užrakintoje vietovėje – disabled su priežastimi', () => {
   const { game, set } = setup();
-  const p = set({ rep: 5000, bosses: ['gelezinis', 'kapitonas', 'seselis'], cash: 99999, scrap: 99 });
+  const p = set({ level: 20, rep: 5000, bosses: ['gelezinis', 'kapitonas', 'seselis'], cash: 99999, scrap: 99 });
   for (const loc of LOCATIONS) {
     for (const o of game.options(p, loc)) {
       assert.ok(o.key && o.label && o.cost, `${loc.id} ${o.key}`);
@@ -138,7 +138,7 @@ test('klinika: +25% kaina, kai Heat ≥ 40%', () => {
 
 test('Heat ≥ 70%: legalios vietovės (Lombardas, Apsaugos biuras) užsidaro', () => {
   const { game, set } = setup();
-  const p = set({ heat: 75, rep: 5000, bosses: ['gelezinis', 'kapitonas'] });
+  const p = set({ level: 20, heat: 75, rep: 5000, bosses: ['gelezinis', 'kapitonas'] });
   assert.match(game.locationLock(p, LOCATIONS.find((l) => l.id === 'lombardas')), /Per karšta/);
   assert.match(game.locationLock(p, LOCATIONS.find((l) => l.id === 'apsaugos-biuras')), /Per karšta/);
   assert.equal(game.locationLock(p, LOCATIONS.find((l) => l.id === 'kiosku-taskas')), null);
@@ -178,7 +178,7 @@ test('laikas: AP atsistato, Heat mažėja', () => {
 
 test('Bokso salė: statas +1 už AP ir $, kaina auga', () => {
   const { game, id, set } = setup();
-  set({ rep: 400, bosses: ['gelezinis'], cash: 5000 });
+  set({ level: 20, rep: 400, bosses: ['gelezinis'], cash: 5000 });
   const c1 = opt(game, game.getPlayer(id), 'bokso-sale', 'train:vit').cost.cash;
   game.perform(id, 'bokso-sale', 'train:vit');
   const p = game.getPlayer(id);
@@ -189,7 +189,7 @@ test('Bokso salė: statas +1 už AP ir $, kaina auga', () => {
 
 test('Lombardas → užsidėti → Modų dirbtuvės (Scrap) didina WeaponBonus; Juodoji rinka išardo į Scrap', () => {
   const { game, id, set } = setup();
-  set({ cash: 5000, rep: 2000, bosses: ['gelezinis', 'kapitonas'], scrap: 50 });
+  set({ level: 20, cash: 5000, rep: 2000, bosses: ['gelezinis', 'kapitonas'], scrap: 50 });
   game.perform(id, 'lombardas', 'buy:kastetas');
   const inv = game.gearOf(id)[0];
   game.equip(id, inv.id);
@@ -205,7 +205,7 @@ test('Lombardas → užsidėti → Modų dirbtuvės (Scrap) didina WeaponBonus; 
 
 test('Klubas „Rūdys“: statymas nuskaičiuojamas, laimėjus išmokama × koeficientas', () => {
   const { game, id, set } = setup();
-  set({ cash: 1000, rep: 400, bosses: ['gelezinis'], hp: 999, vit: 50 });
+  set({ level: 20, cash: 1000, rep: 400, bosses: ['gelezinis'], hp: 999, vit: 50 });
   game.perform(id, 'klubas-rudys', 'fight:krovikas:200');
   assert.equal(game.getPlayer(id).cash, 800);
   winActiveBattle(game, id);
@@ -214,7 +214,7 @@ test('Klubas „Rūdys“: statymas nuskaičiuojamas, laimėjus išmokama × koe
 
 test('Velvet: 3 kovų serija, tarp kovų tik +30% HP, gydytis klinikoje negalima', () => {
   const { game, id, set } = setup();
-  set({ rep: 1000, bosses: ['gelezinis', 'kapitonas'], ap: 20, vit: 50, hp: 500 });
+  set({ level: 20, rep: 1000, bosses: ['gelezinis', 'kapitonas'], ap: 20, vit: 50, hp: 500 });
   game.perform(id, 'velvet', 'series');
   winActiveBattle(game, id);
   let p = game.getPlayer(id);
@@ -232,7 +232,7 @@ test('Velvet: 3 kovų serija, tarp kovų tik +30% HP, gydytis klinikoje negalima
 
 test('Klubo baras: be nuosavybės – tik pirkimas; nupirkus – Heat -25', () => {
   const { game, id, set } = setup();
-  set({ rep: 1000, bosses: ['gelezinis', 'kapitonas'], cash: 5000, heat: 60 });
+  set({ level: 20, rep: 1000, bosses: ['gelezinis', 'kapitonas'], cash: 5000, heat: 60 });
   assert.deepEqual(game.options(game.getPlayer(id), LOCATIONS.find((l) => l.id === 'klubo-baras')).map((o) => o.key), ['buybar']);
   game.perform(id, 'klubo-baras', 'buybar');
   game.perform(id, 'klubo-baras', 'cover');
@@ -241,7 +241,7 @@ test('Klubo baras: be nuosavybės – tik pirkimas; nupirkus – Heat -25', () =
 
 test('Tarybos kambarys nulina Heat; Nuosava Arena kaupia pasyvias pajamas', () => {
   const { game, id, set, advance } = setup();
-  set({ rep: 3000, bosses: ['gelezinis', 'kapitonas', 'seselis'], cash: 20000, heat: 50 });
+  set({ level: 20, rep: 3000, bosses: ['gelezinis', 'kapitonas', 'seselis'], cash: 20000, heat: 50 });
   game.perform(id, 'tarybos-kambarys', 'bribe');
   assert.equal(game.getPlayer(id).heat, 0);
   game.perform(id, 'nuosava-arena', 'arena-up');
@@ -266,4 +266,52 @@ test('kovos metu kitų vietovių veiksmai blokuojami', () => {
   const { game, id } = setup();
   game.perform(id, 'kiemu-narvas', 'fight:sunekas');
   assert.throws(() => game.perform(id, 'kiosku-taskas', 'do:cigaretes'), /užbaik aktyvią kovą/);
+});
+
+test('XP ir lygiai: pergalė duoda Rep×2 XP, lygis – 2 stato taškai, kuriuos paskirstai', () => {
+  const { game, id, set } = setup();
+  set({ hp: 999, vit: 50 });
+  game.perform(id, 'kiemu-narvas', 'fight:petras');
+  winActiveBattle(game, id);
+  let p = game.getPlayer(id);
+  assert.equal(p.xp, 18 * R.XP_PER_REP);
+  assert.equal(p.level, 1);
+  game.gainXp(p, R.xpToNext(1) - p.xp);
+  game.savePlayer(p);
+  p = game.getPlayer(id);
+  assert.equal(p.level, 2);
+  assert.equal(p.stat_points, 2);
+  game.spendStatPoint(id, 'str');
+  game.spendStatPoint(id, 'agi');
+  p = game.getPlayer(id);
+  assert.equal(p.str, 11);
+  assert.equal(p.agi, 6);
+  assert.throws(() => game.spendStatPoint(id, 'def'), /Neturi laisvų/);
+});
+
+test('lygių kreivė nėra lengva: iki 5 lygio reikia ~1000 XP (~30 T1 pergalių)', () => {
+  let total = 0;
+  for (let l = 1; l < 5; l++) total += R.xpToNext(l);
+  assert.ok(total >= 900 && total <= 1200, String(total));
+  // statų sumos lygiai atitinka balanso build'us: 5 lvl → +8 taškų
+  assert.equal(4 * R.STAT_POINTS_PER_LEVEL, 8);
+});
+
+test('rajonui reikia ir lygio: 300 Rep + bosas, bet 4 lygis – Tier 2 dar užrakintas', () => {
+  const { game, set } = setup();
+  const p = set({ level: 4, rep: 400, bosses: ['gelezinis'] });
+  assert.match(game.mapView(p)[1].lock, /5 lygio \(turi 4\)/);
+  assert.equal(game.mapView(set({ level: 5 }))[1].lock, null);
+});
+
+test('pralaimėjus gaunama tik 20% XP', () => {
+  const { game, id, set } = setup();
+  set({ hp: 999, vit: 50 });
+  game.perform(id, 'kiemu-narvas', 'fight:petras');
+  const row = game.activeBattleRow(id);
+  const st = JSON.parse(row.state);
+  st.player.hp = 1; st.enemy.agi = 99;
+  game.db.prepare('UPDATE battles SET state = ? WHERE id = ?').run(JSON.stringify(st), row.id);
+  game.battleAct(id, 'heal');
+  assert.equal(game.getPlayer(id).xp, Math.round(18 * R.XP_PER_REP * R.LOSS_XP_SHARE));
 });

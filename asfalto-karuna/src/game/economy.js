@@ -9,6 +9,16 @@ export const MIN_FIGHT_HP = 0.25;          // kovai reikia ≥25% HP
 
 export const maxHp = (vit) => 60 + vit * 10;
 
+// ── Lygiai ──
+// XP ≠ Rep: XP kelia lygį (statų taškai), Rep – reputacija (rangas, rajonų atrakinimas).
+// Sąmoningai lėta: 2 taškai per lygį; statų sumos atitinka balanso build'us
+// (T2 įėjimas ~5 lvl, T3 ~10, T4 ~15), tad priešai nesusilpnėja.
+export const XP_PER_REP = 2;            // kovų / sukimų / misijų XP = Rep × 2
+export const LOSS_XP_SHARE = 0.2;       // pralaimėjus – 20% XP
+export const STAT_POINTS_PER_LEVEL = 2;
+export const MAX_LEVEL = 30;
+export const xpToNext = (level) => Math.round(60 * level ** 1.5);
+
 // ── Heat lygiai ──
 export const HEAT_LEVELS = [
   { min: 0, max: 39, id: 'normal', name: 'Ramu', rules: [] },

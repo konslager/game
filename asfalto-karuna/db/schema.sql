@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS players (
   crowned            INTEGER NOT NULL DEFAULT 0,
   jailed_until       INTEGER NOT NULL DEFAULT 0,     -- areštinė iki (ms), 0 = laisvas
   arrests            INTEGER NOT NULL DEFAULT 0,
+  level              INTEGER NOT NULL DEFAULT 1,
+  xp                 INTEGER NOT NULL DEFAULT 0,     -- XP dabartiniame lygyje
+  stat_points        INTEGER NOT NULL DEFAULT 0,     -- nepaskirstyti stato taškai
   wins               INTEGER NOT NULL DEFAULT 0,
   losses             INTEGER NOT NULL DEFAULT 0,
   debug              INTEGER NOT NULL DEFAULT 0,     -- AI debug kovos loge

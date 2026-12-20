@@ -117,6 +117,7 @@ function action(route, body) {
     case '/reset': return confirmReset();
     case '/jail/bail': return ['/map', { m: game.bail(userId).msg }];
     case '/char/equip': return ['/char', { m: game.equip(userId, Number(body.id)).msg }];
+    case '/char/stat': return ['/char', { m: game.spendStatPoint(userId, String(body.stat)).msg }];
     case '/char/debug': game.toggleDebug(userId); return ['/char', {}];
     case '/missions/claim': return ['/missions', { m: game.claimMission(userId, String(body.id)).msg }];
     case '/battle/act': game.battleAct(userId, String(body.action)); return ['/battle', {}];

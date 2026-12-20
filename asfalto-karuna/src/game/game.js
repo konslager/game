@@ -20,7 +20,7 @@ const winCache = new Map();
 export class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
 const PLAYER_COLS = ['hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
-  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
+  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'level', 'xp', 'stat_points', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
 
 export class Game {
   constructor(db, { now = () => Date.now(), rng = null } = {}) {
@@ -91,6 +91,7 @@ export class Game {
     p.rank = R.rankOf(p.rep, !!p.crowned);
     p.heatLevel = R.heatLevel(p.heat);
     p.jailedMs = Math.max(0, p.jailed_until - this.now());
+    p.xpNext = R.xpToNext(p.level);
     p.tier = Math.max(...DISTRICTS.filter((d) => this.districtLock(p, d) === null).map((d) => d.tier));
     return p;
   }
@@ -130,6 +131,36 @@ export class Game {
     if (cash > 0) this.bumpMission(p, 'earn', cash);
   }
 
+  /** XP ir lygiai: kiekvienas lygis – 2 stato taškai paskirstymui „Veikėjas“ ekrane. Grąžina pakeltų lygių skaičių. */
+  gainXp(p, amount) {
+    if (amount <= 0 || p.level >= R.MAX_LEVEL) return 0;
+    p.xp += Math.round(amount);
+    let ups = 0;
+    while (p.level < R.MAX_LEVEL && p.xp >= R.xpToNext(p.level)) {
+      p.xp -= R.xpToNext(p.level);
+      p.level += 1;
+      p.stat_points += R.STAT_POINTS_PER_LEVEL;
+      ups++;
+    }
+    if (p.level >= R.MAX_LEVEL) p.xp = 0;
+    if (ups) this.event(p.user_id, `⬆ LYGIS ${p.level}! +${ups * R.STAT_POINTS_PER_LEVEL} stato taškai (Veikėjas).`);
+    return ups;
+  }
+
+  spendStatPoint(userId, stat) {
+    if (!(stat in R.TRAIN_STATS)) fail('Tokio stato nėra');
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      if (p.stat_points <= 0) fail('Neturi laisvų stato taškų');
+      if (this.activeBattleRow(userId)) fail('Kovos metu statų keisti negalima');
+      p[stat] += 1;
+      p.stat_points -= 1;
+      if (stat === 'vit') p.hp += 10;
+      this.savePlayer(p);
+      return { msg: `${R.TRAIN_STATS[stat]} → ${p[stat]}` };
+    });
+  }
+
   /** Heat pokytis. Pasiekus 100% – REIDAS. Grąžina reido info arba null. */
   changeHeat(p, delta) {
     p.heat = Math.max(0, Math.min(100, p.heat + delta));
@@ -147,11 +178,13 @@ export class Game {
   /** null = atrakinta, kitaip – priežastis tekstu. */
   districtLock(p, d) {
     if (!d.unlock) return null;
+    const needLevel = p.level < (d.unlock.level ?? 0);
     const needRep = p.rep < d.unlock.rep;
     const needBoss = !p.bosses.includes(d.unlock.boss);
-    if (!needRep && !needBoss) return null;
+    if (!needLevel && !needRep && !needBoss) return null;
     const boss = getEnemy(d.unlock.boss);
     const parts = [];
+    if (needLevel) parts.push(`${d.unlock.level} lygio (turi ${p.level})`);
     if (needRep) parts.push(`${d.unlock.rep} Rep (turi ${p.rep})`);
     if (needBoss) parts.push(`įveikti bosą „${boss.name}“`);
     return `Reikia ${parts.join(' ir ')}`;
@@ -235,7 +268,7 @@ export class Game {
       label: `${enemy.boss ? '☠ ' : ''}${enemy.name}`,
       sub: `${enemy.blurb ?? ''} HP ${enemy.maxHp} · STR ${enemy.str} · DEF ${enemy.def}${enemy.traits.length ? ' · bruožai: ' + enemy.traits.length : ''}${beaten ? ' · jau įveiktas' : ''}`,
       cost: { ap: extra.ap ?? loc.apCost },
-      gain: extra.gain ?? `+$${enemy.reward.cash} · +${enemy.reward.rep} Rep`,
+      gain: extra.gain ?? `+$${enemy.reward.cash} · +${enemy.reward.rep} Rep · +${enemy.reward.rep * R.XP_PER_REP} XP`,
       chance: this.estimateWin(p, enemy),
       fight: true,
       run: (pl) => this.startBattle(pl, enemy, extra.mode ?? (enemy.boss ? 'boss' : 'arena'), extra.meta ?? {}),
@@ -306,7 +339,7 @@ export class Game {
       jailMin: R.JAIL.minutes(getDistrict(getLocation(a.location).district).tier),
       sub: `Rizika: ${a.risk}. Nesėkmė: ${a.fail.fine[1] ? `bauda $${a.fail.fine[0]}–${a.fail.fine[1]}` : ''}${a.fail.fine[1] && a.fail.hp[1] ? ', ' : ''}${a.fail.hp[1] ? `-${a.fail.hp[0]}–${a.fail.hp[1]} HP` : ''}, Heat ${fmtHeat(a.heat.fail)}%.${!a.legal && R.ambushChance(p.heat + a.heat.success) ? ' ⚠ 20% pasala!' : ''}`,
       cost: { ap: a.ap, heat: a.heat.success },
-      gain: `$${a.reward.cash[0]}–${a.reward.cash[1]} · +${a.reward.rep} Rep${a.reward.scrap ? ` · ${a.reward.scrap[0]}–${a.reward.scrap[1]} Scrap` : ''}`,
+      gain: `$${a.reward.cash[0]}–${a.reward.cash[1]} · +${a.reward.rep} Rep · +${a.reward.rep * R.XP_PER_REP} XP${a.reward.scrap ? ` · ${a.reward.scrap[0]}–${a.reward.scrap[1]} Scrap` : ''}`,
       chance,
       run: (pl) => this.doActivity(pl, a, chance),
     };
@@ -322,7 +355,8 @@ export class Game {
       this.earn(p, cash);
       p.rep += a.reward.rep;
       p.scrap += scrap;
-      msg = `✔ ${a.name}: +$${cash}, +${a.reward.rep} Rep${scrap ? `, +${scrap} Scrap` : ''}, Heat ${a.heat.success > 0 ? '+' : ''}${a.heat.success}%`;
+      this.gainXp(p, a.reward.rep * R.XP_PER_REP);
+      msg = `✔ ${a.name}: +$${cash}, +${a.reward.rep} Rep, +${a.reward.rep * R.XP_PER_REP} XP${scrap ? `, +${scrap} Scrap` : ''}, Heat ${a.heat.success > 0 ? '+' : ''}${a.heat.success}%`;
       this.bumpMission(p, a.legal ? 'contract' : 'hustle_success', 1);
       if (scrap) this.bumpMission(p, 'scrap', scrap);
     } else {
@@ -632,7 +666,9 @@ export class Game {
       p.wins += 1;
       this.earn(p, enemy.reward.cash);
       p.rep += enemy.reward.rep;
-      lines.push(`+$${enemy.reward.cash}, +${enemy.reward.rep} Rep`);
+      const xp = enemy.reward.rep * R.XP_PER_REP;
+      const ups = this.gainXp(p, xp);
+      lines.push(`+$${enemy.reward.cash}, +${enemy.reward.rep} Rep, +${xp} XP${ups ? ` · ⬆ LYGIS ${p.level}!` : ''}`);
       if (mode === 'bet' && battle.meta.bet) {
         const payout = Math.round(battle.meta.bet * battle.meta.odds);
         this.earn(p, payout);
@@ -641,7 +677,7 @@ export class Game {
       if (enemy.boss && !p.bosses.includes(enemy.id)) {
         p.bosses.push(enemy.id);
         const unlocked = DISTRICTS.find((d) => d.unlock?.boss === enemy.id);
-        if (unlocked) lines.push(`bosas įveiktas – ${unlocked.name} atsirakins su ${unlocked.unlock.rep} Rep`);
+        if (unlocked) lines.push(`bosas įveiktas – ${unlocked.name} atsirakins su ${unlocked.unlock.rep} Rep ir ${unlocked.unlock.level} lygiu`);
       }
       if (enemy.id === 'karalius') { p.crowned = 1; lines.push('👑 ASFALTO KARŪNA TAVO!'); }
       if (mode === 'velvet') {
@@ -663,7 +699,9 @@ export class Game {
       const loss = Math.floor(p.cash * R.LOSS_CASH_PENALTY);
       p.cash -= loss;
       if (mode === 'velvet') p.velvet_stage = 0;
-      lines.push(`-$${loss}${mode === 'bet' && battle.meta.bet ? ` (ir statymas $${battle.meta.bet})` : ''}`);
+      const xp = Math.round(enemy.reward.rep * R.XP_PER_REP * R.LOSS_XP_SHARE);
+      this.gainXp(p, xp);
+      lines.push(`+${xp} XP (pamoka) · -$${loss}${mode === 'bet' && battle.meta.bet ? ` (ir statymas $${battle.meta.bet})` : ''}`);
     } else {
       if (mode === 'velvet') p.velvet_stage = 0;
       lines.push('be atlygio');
@@ -707,6 +745,7 @@ export class Game {
       this.db.prepare('UPDATE missions SET claimed = 1 WHERE user_id = ? AND day = ? AND template_id = ?').run(userId, m.day, templateId);
       p.cash += m.tpl.reward.cash;
       p.rep += m.tpl.reward.rep;
+      this.gainXp(p, m.tpl.reward.rep * R.XP_PER_REP);
       this.savePlayer(p);
       return { msg: `Misija „${m.tpl.name}“: +$${m.tpl.reward.cash}, +${m.tpl.reward.rep} Rep` };
     });

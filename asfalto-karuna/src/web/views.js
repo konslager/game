@@ -23,7 +23,7 @@ function statusBar(p) {
     <div>$ <b>${p.cash}</b></div>
     <div>★ <b>${p.rep}</b></div>
     <div class="heat-${p.heatLevel.id}">🔥 <b>${p.heat}%</b></div>
-    <div class="mute">${esc(p.rank)}</div>
+    <div title="${esc(p.rank)}"><a href="/char" style="color:inherit">Lv <b>${p.level}</b>${p.stat_points ? ' <span style="color:var(--acc)">+' + p.stat_points + '</span>' : ''}</a>${bar(p.xp, p.xpNext, 'xp')}<div class="mute" style="font-size:10px;line-height:1.2">${esc(p.rank)}</div></div>
   </div>${p.jailedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/jail" style="color:var(--red)">🚔 Areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – užstatas →</a></div>` : ''}</div>`;
 }
 
@@ -193,7 +193,13 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
 
 // ── Veikėjas ──
 export function charPage({ p, gear, consumables, flash }) {
-  const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
+  const pts = p.stat_points;
+  const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">Lygis ${p.level} · ${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
+    <h2>Lygis</h2><div class="card">XP: <b>${p.xp}</b> / ${p.xpNext}${bar(p.xp, p.xpNext, 'xp')}
+      <div class="mute" style="margin-top:6px">XP gauni už pergales (Rep × 2), sukimus ir misijas; už pralaimėjimą – 20%. Kiekvienas lygis – 2 stato taškai. Bokso salė (Tier 2) – papildomas kėlimas už AP ir $.</div></div>
+    ${pts ? `<h2>Laisvi stato taškai: ${pts}</h2>${Object.entries(TRAIN_STATS).map(([k, l]) => `<div class="opt"><form method="post" action="/char/stat"><div class="hd">
+      <span><b>${l}: ${p[k]} → ${p[k] + 1}</b><div class="mute">${{ str: 'Žala +1', def: 'Gaunama žala -0.6', agi: 'Kritas +1%, sukimų sėkmė +0.5%, iniciatyva', vit: `MaxHP ${p.maxHp} → ${p.maxHp + 10}` }[k]}</div></span>
+      <button name="stat" value="${k}">+1</button></div></form></div>`).join('')}` : ''}
     <h2>Statai</h2><div class="card grid2">
       ${Object.entries(TRAIN_STATS).map(([k, l]) => `<div>${l}: <b>${p[k]}</b></div>`).join('')}
       <div>MaxHP: <b>${p.maxHp}</b></div><div>WeaponBonus: <b>${p.weaponBonus}</b></div>

@@ -1,7 +1,7 @@
 // ─── Vietovių ir navigacijos duomenų modelis ────────────────────────────────
 // Miestas → Rajonas (Tier) → Vietovė. Breadcrumb ir "Atgal" generuojami iš šio medžio.
 //
-// District: { id, tier, name, short, blurb, unlock: { rep, boss, bossName } }
+// District: { id, tier, name, short, blurb, unlock: { level, rep, boss } }
 // Location: { id, district, name, type, legal, icon, blurb, unlock?: { rep?, owns?, cash? } }
 //   type → kuris ekranas/veiksmai: arena | betArena | survivalArena | championArena |
 //          hustle | clinic | pawnshop | gym | blackMarket | bar | modShop | contracts |
@@ -12,9 +12,9 @@ export const CITY = { id: 'city', name: 'Miestas' };
 
 export const DISTRICTS = [
   { id: 't1', tier: 1, name: 'Skersgatviai', short: 'Gatvė', blurb: 'Kiemai, laiptinės ir kioskai. Čia visi pradeda.', unlock: null },
-  { id: 't2', tier: 2, name: 'Dokai ir Sandėliai', short: 'Rūsiai', blurb: 'Rūdys, konteineriai ir kovos iš pinigų.', unlock: { rep: 300, boss: 'gelezinis' } },
-  { id: 't3', tier: 3, name: 'Naktinis Centras', short: 'Elitas', blurb: 'Neonas, VIP ringai ir brangūs draugai.', unlock: { rep: 900, boss: 'kapitonas' } },
-  { id: 't4', tier: 4, name: 'Sindikato Bokštas', short: 'Sindikatas', blurb: 'Viršūnė. Čia sprendžiama, kam priklauso miestas.', unlock: { rep: 2000, boss: 'seselis' } },
+  { id: 't2', tier: 2, name: 'Dokai ir Sandėliai', short: 'Rūsiai', blurb: 'Rūdys, konteineriai ir kovos iš pinigų.', unlock: { level: 5, rep: 300, boss: 'gelezinis' } },
+  { id: 't3', tier: 3, name: 'Naktinis Centras', short: 'Elitas', blurb: 'Neonas, VIP ringai ir brangūs draugai.', unlock: { level: 10, rep: 900, boss: 'kapitonas' } },
+  { id: 't4', tier: 4, name: 'Sindikato Bokštas', short: 'Sindikatas', blurb: 'Viršūnė. Čia sprendžiama, kam priklauso miestas.', unlock: { level: 15, rep: 2000, boss: 'seselis' } },
 ];
 
 export const LOCATIONS = [

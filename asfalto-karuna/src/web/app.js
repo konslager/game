@@ -122,6 +122,7 @@ export function createApp(game) {
     res.send(V.charPage({ p, gear: game.gearOf(p.user_id), consumables: game.consumablesOf(p.user_id), flash: req.flash }));
   });
   app.post('/char/equip', auth, act((req, res) => back(res, '/char', { m: game.equip(req.user.id, Number(req.body.id)).msg })));
+  app.post('/char/stat', auth, act((req, res) => back(res, '/char', { m: game.spendStatPoint(req.user.id, String(req.body.stat)).msg })));
   app.post('/char/debug', auth, (req, res) => { game.toggleDebug(req.user.id); back(res, '/char'); });
 
   app.get('/missions', auth, (req, res) => {

@@ -85,6 +85,16 @@ Kiekvienos vietovės veiksmai yra **„options“** (`Game.options()`): mygtukas
 sėkmės arba laimėjimo tikimybe ir atlygiu. Tas pats sąrašas naudojamas validacijai, tad UI ir logika nesiskiria.
 Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais statais.
 
+## Lygiai, XP ir statai
+
+- **XP ≠ Rep.** XP kelia lygį, Rep – reputacija (rangas ir rajonų atrakinimas).
+- XP: pergalė = Rep × 2, pralaimėjimas = 20% to, sukimai/kontraktai = Rep × 2, misijos = Rep × 2.
+- Kitam lygiui reikia `60 · lvl^1.5` XP (1→2: 60, 4→5: 480; iki 5 lygio ~1000 XP ≈ 30 T1 pergalių).
+- Kiekvienas lygis – **2 stato taškai**, paskirstomi „Veikėjas“ ekrane (STR / DEF / AGI / VIT). Lygis HP neatstato.
+- Papildomai: Bokso salė (Tier 2) – +1 statas už 3 AP + $; įranga ir jos modai.
+- Rajonai: Tier 2 – **5 lvl** + 300 Rep + Geležinis; Tier 3 – **10 lvl** + 900 Rep + Kapitonas; Tier 4 – **15 lvl** + 2000 Rep + Šešėlis.
+- Statų sumos ties šiais lygiais atitinka balanso simuliacijos build'us, todėl priešai nesusilpnėja.
+
 ## Heat
 
 | Heat | Poveikis |
