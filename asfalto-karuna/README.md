@@ -82,28 +82,44 @@ Statinis turinys (`src/data`) DB nelaikomas – keičiamas kartu su kodu ir vali
 - **Status bar** (visada viršuje): ❤ HP, ⚡ AP, $, ★ Rep, 🔥 Heat %, rangas.
 - **5 mygtukų meniu** (apačioje): Žemėlapis · Kovos · Sukimai · Veikėjas · Misijos/Top.
 - **Breadcrumb + „← Atgal“** kiekviename ekrane: `Miestas › 1. Skersgatviai › Kiemų narvas › Kova`.
-- Matomi tik atrakinti rajonai ir **vienas kitas** – tik pavadinimas ir atrakinimo sąlyga (vietovės, priešai, sukimai neatskleidžiami); tolimesni Tier nerodomi visai. Pvz. („Reikia 300 Rep (turi 120) ir įveikti bosą „Geležinis““).
+- Matomi tik atrakinti rajonai ir **vienas kitas** – tik pavadinimas ir atrakinimo sąlyga (vietovės, priešai, sukimai neatskleidžiami); tolimesni Tier nerodomi visai. Pvz. („Reikia 500 Rep (turi 120) ir įveikti bosą „Geležinis““).
   Legalios vietovės užsidaro esant Heat ≥ 70%.
 
 | Tier | Rajonas | Atrakinimas | Vietovės |
 |---|---|---|---|
 | 1 | Skersgatviai | – | 🥊 Kiemų narvas (kovos 2 AP, bosas **Geležinis**) · 💍 Lombardas (įranga, pardavimas; legali) · 💉 Nelegali klinika (+40 HP / pilnas) · 🚬 Kioskų taškas (2 sukimai) |
-| 2 | Dokai ir Sandėliai | 300 Rep + Geležinis | 🎲 Klubas „Rūdys“ (statymai, bosas **Kapitonas**) · 🔧 Chop-Shop ($ + Scrap) · 🕶 Juodoji rinka (consumable, įranga, išardymas į Scrap) · 🏋 Bokso salė (STR/DEF/AGI/VIT už AP + $) |
-| 3 | Naktinis Centras | 900 Rep + Kapitonas | 🍸 VIP Ringas „Velvet“ (3 kovų serija, tarp kovų +30% HP; bosas **Šešėlis**) · 🥃 Klubo baras ($2500 nuosavybė → Heat -25%) · ⚙ Modų dirbtuvės (įranga +lvl už Scrap) · 📋 Apsaugos biuras (legalūs kontraktai, Heat ↓; legali) |
-| 4 | Sindikato Bokštas | 2000 Rep + Šešėlis | 👑 Čempionų Arena (galutinis bosas **Asfalto Karalius** → Karūna) · 🏛 Tarybos kambarys (kyšis: Heat → 0; įtakos veiklos) · 🏟 Nuosava Arena ($250/val. × lygis, kaupiasi iki 24 val.) · 🏦 Šešėlinis Bankas (5% mokestis, saugo nuo reidų) |
+| 2 | Dokai ir Sandėliai | 500 Rep + Geležinis | 🎲 Klubas „Rūdys“ (statymai, bosas **Kapitonas**) · 🔧 Chop-Shop ($ + Scrap) · 🕶 Juodoji rinka (consumable, įranga, išardymas į Scrap) · 🏋 Bokso salė (STR/DEF/AGI/VIT už AP + $) |
+| 3 | Naktinis Centras | 3300 Rep + Kapitonas | 🍸 VIP Ringas „Velvet“ (3 kovų serija, tarp kovų +30% HP; bosas **Šešėlis**) · 🥃 Klubo baras ($2500 nuosavybė → Heat -25%) · ⚙ Modų dirbtuvės (įranga +lvl už Scrap) · 📋 Apsaugos biuras (legalūs kontraktai, Heat ↓; legali) |
+| 4 | Sindikato Bokštas | 9600 Rep + Šešėlis | 👑 Čempionų Arena (galutinis bosas **Asfalto Karalius** → Karūna) · 🏛 Tarybos kambarys (kyšis: Heat → 0; įtakos veiklos) · 🏟 Nuosava Arena ($250/val. × lygis, kaupiasi iki 24 val.) · 🏦 Šešėlinis Bankas (5% mokestis, saugo nuo reidų) |
 
 Kiekvienos vietovės veiksmai yra **„options“** (`Game.options()`): mygtukas su kaina (⚡AP / $ / ⚙Scrap / 🔥Heat pokytis),
 sėkmės arba laimėjimo tikimybe ir atlygiu. Tas pats sąrašas naudojamas validacijai, tad UI ir logika nesiskiria.
 Kovų laimėjimo tikimybė – greita Monte Carlo simuliacija tavo dabartiniais statais.
 
-## Lygiai, XP ir statai
+## Lygiai, Reputacija ir statai
 
-- **XP ≠ Rep.** XP kelia lygį, Rep – reputacija (rangas ir rajonų atrakinimas).
-- XP: pergalė = Rep × 2, pralaimėjimas = 20% to, sukimai/kontraktai = Rep × 2, misijos = Rep × 2.
-- Kitam lygiui reikia `60 · lvl^1.5` XP (1→2: 60, 4→5: 480; iki 5 lygio ~1000 XP ≈ 30 T1 pergalių).
+- **Vienas progreso skaičius – ★ Reputacija.** Ji kelia lygį ir atrakina rajonus (atskiro XP nebėra).
+- Rep: pergalės, sukimai, kontraktai, misijos, siužetas; pralaimėjus – 20% priešo Rep (pamoka).
+- Lygio kreivė tokia pati kaip seniau (XP = Rep × 2): 2 lygis – 30 Rep, 5 – ~510 Rep (~30 T1 pergalių), 10 – ~3330, 15 – ~9600.
 - Kiekvienas lygis – **2 stato taškai**, paskirstomi „Veikėjas“ ekrane (STR / DEF / AGI / VIT). Lygis HP neatstato.
 - Papildomai: Bokso salė (Tier 2) – +1 statas už 3 AP + $; įranga ir jos modai.
-- Rajonai: Tier 2 – **5 lvl** + 300 Rep + Geležinis; Tier 3 – **10 lvl** + 900 Rep + Kapitonas; Tier 4 – **15 lvl** + 2000 Rep + Šešėlis.
+- Rajonai: Tier 2 – **500 Rep** + Geležinis; Tier 3 – **3300 Rep** + Kapitonas; Tier 4 – **9600 Rep** + Šešėlis (= senieji 5/10/15 lygio reikalavimai).
+
+## Sistemų atsivėrimas (`src/data/features.js`)
+
+Pradžioje matosi tik pagrindas: Arena, Kioskų taškas, Lombardas, Klinika, inventorius (tik užsidėti) ir siužetas. Kitos sistemos atsiveria įvykdžius siužeto žingsnį **arba** pasiekus Tier – su vienu ekranu „kas tai ir kam“. Kol neatsivėrė – meniu ir žemėlapyje jų nėra, tiesioginė nuoroda grąžina į žemėlapį, Šešėlis nekaupiamas.
+
+| Sistema | Atsiveria po žingsnio | arba Tier |
+|---|---|---|
+| Dienos misijos, dienos prizas | Pirmas kraujas | 2 |
+| Kasdienybė (AP/HP poilsis) | Gatvės pinigai | 2 |
+| Žmonės (NPC) | Skaityk akis | 2 |
+| Daiktų gerinimas/ardymas, Darbo vietos | Geležinis | 2 |
+| Apiplėšimai | Pinigų pėdsakas | 2 |
+| Gauja ir teritorijos | Sandėlis prie krantinės | 3 |
+| Vardas ir Šešėlis | Neonas šaukia | 3 |
+
+Kol misijos neatsivėrė, 5-as meniu mygtukas – **❓ Kaip žaisti** (5 žingsniai, skaičių reikšmės, kas atsivėrė ir kas dar laukia). Testams `new Game(db, { allFeatures: true })` atveria viską.
 - Statų sumos ties šiais lygiais atitinka balanso simuliacijos build'us, todėl priešai nesusilpnėja.
 
 ## Heat
@@ -165,7 +181,7 @@ Kiekvienoje vietovėje – savas žmogus (vietovės puslapio viršuje, `/n/:id`)
 
 - **Replikos** keičiasi pagal būseną: ką tik iš areštinės, Heat ≥70%, mažai HP, be pinigų, turtingas, draugas, naujokas; kitaip – kasdien kita.
 - **Pokalbis** kartą per dieną: patarimas apie mechaniką ir +1 pažintis, bet pokalbiais daugiausia 2 – toliau tik užduotimis.
-- **Užduočių grandinė** (2–3 kiekvienam): priimi → progresas skaičiuojamas tik po priėmimo (kovos, konkretus priešas, sukimai, blokai, uždarbis, treniruotės, Scrap, kontraktai, apiplėšimai) arba „atnešk“ ($ / Scrap). Atlygis: $, Rep/XP, kartais -Heat, +pažintis. Aktyvios matomos Misijos/Top ekrane.
+- **Užduočių grandinė** (2–3 kiekvienam): priimi → progresas skaičiuojamas tik po priėmimo (kovos, konkretus priešas, sukimai, blokai, uždarbis, treniruotės, Scrap, kontraktai, apiplėšimai) arba „atnešk“ ($ / Scrap). Atlygis: $, Rep, kartais -Heat, +pažintis. Aktyvios matomos Misijos/Top ekrane.
 - **Nauda nuo 4 pažinties**: Rūta -20% gydymas, Algis -15% treniruotės, Elijus / Šešiapirštis -10% įranga, Žiogas / Ramūnas +5% sukimams savo vietoje, Greta / Vaitkus +5% atitinkamo apiplėšimo patikrinimams.
 
 ## Planuoti apiplėšimai (`src/data/heists.js`)

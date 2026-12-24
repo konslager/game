@@ -352,3 +352,12 @@ button.claim{background:linear-gradient(180deg,#5fe3ad,#23a06c);box-shadow:0 6px
 .nfr{text-align:center;margin:-4px 0 8px}
 .nfh{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
 .nfh a{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:5px 12px;color:var(--txt);font-weight:700}
+
+/* ── Supaprastinimas: atsivėrusios sistemos, Kaip žaisti ── */
+.fx.feat .big{font-size:54px}
+.tile.soon{opacity:.55;border-style:dashed}
+.helpl{border-color:var(--acc)}
+.help .hs{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+.help .hs:last-child{border-bottom:0}
+.help .hn{flex:0 0 26px;height:26px;border-radius:50%;background:var(--acc);color:#111;font-weight:800;display:grid;place-items:center}
+.legend>div{font-size:13px}

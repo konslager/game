@@ -11,7 +11,7 @@ const get = (path) => fetch(base + path, { headers: { cookie }, redirect: 'manua
 const post = (path, body) => fetch(base + path, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), redirect: 'manual' });
 
 before(async () => {
-  const game = new Game(openDb());
+  const game = new Game(openDb(), { allFeatures: true });
   server = createApp(game).listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -155,4 +155,19 @@ test('kova: rodomas priešo ketinimas ir 4 veiksmai', async () => {
     assert.ok(html.includes('Priešo ketinimas') && html.includes('Nuojauta'));
     for (const a of ['attack', 'heavy', 'shield', 'heal']) assert.ok(html.includes(`value="${a}"`), a);
   }
+});
+
+test('nauja paskyra be visų sistemų: neatsivėrę puslapiai → žemėlapis su paaiškinimu; Kaip žaisti atsidaro', async () => {
+  const game = new Game(openDb());
+  const srv = createApp(game).listen(0);
+  await new Promise((r) => srv.once('listening', r));
+  const b = `http://127.0.0.1:${srv.address().port}`;
+  const reg = await fetch(b + '/register', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'Naujokas', password: 'slaptas1' }), redirect: 'manual' });
+  const ck = reg.headers.get('set-cookie').split(';')[0];
+  const r = await fetch(b + '/life', { headers: { cookie: ck }, redirect: 'manual' });
+  assert.equal(r.status, 303);
+  assert.match(decodeURIComponent(r.headers.get('location').replace(/\+/g, ' ')), /dar neatsivėrė/);
+  const help = await (await fetch(b + '/help', { headers: { cookie: ck } })).text();
+  assert.ok(help.includes('Kaip žaisti') && help.includes('Dar laukia'));
+  srv.close();
 });

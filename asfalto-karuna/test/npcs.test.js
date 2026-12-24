@@ -10,7 +10,7 @@ import { createRng } from '../src/engine/rng.js';
 
 function setup() {
   let t = Date.UTC(2026, 11, 20, 12);
-  const game = new Game(openDb(), { now: () => t, rng: createRng(3) });
+  const game = new Game(openDb(), { allFeatures: true, now: () => t, rng: createRng(3) });
   const id = game.register('Tadas', 'slaptas1');
   const set = (fields) => { const p = game.getPlayer(id); Object.assign(p, fields); game.savePlayer(p); return game.getPlayer(id); };
   return { game, id, set, advance: (ms) => { t += ms; }, p: () => game.getPlayer(id) };

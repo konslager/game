@@ -4,11 +4,14 @@ import { describeEffects } from '../engine/effects.js';
 import { getAvailableActions, visibleIntent, tellInfo } from '../engine/combat.js';
 import { HEAT_LEVELS, TRAIN_STATS } from '../game/economy.js';
 import { itemBonus, sellPrice, scrapValue, qualityOf, UPGRADE } from '../data/items.js';
+import { FEATURES } from '../data/features.js';
+import { STORY } from '../data/story.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = (v) => `${Math.round(v * 100)}%`;
 const bar = (v, max, cls = '') => `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, (v / max) * 100))}%"></i></div>`;
 
+const HELP_ICON = '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>';
 const MENU = [
   { id: 'map', href: '/map', icon: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/>', label: 'Žemėlapis' },
   { id: 'fights', href: '/fights', icon: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6M16 16l4 4M19 21l2-2"/>', label: 'Kovos' },
@@ -17,14 +20,20 @@ const MENU = [
   { id: 'missions', href: '/missions', icon: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>', label: 'Misijos/Top' },
 ];
 
+/** 5-as meniu mygtukas: kol misijos neatsivėrė – „Kaip žaisti“. */
+function menuOf(p) {
+  return p.features?.missions ? MENU : [...MENU.slice(0, 4), { id: 'help', href: '/help', icon: HELP_ICON, label: 'Kaip žaisti' }];
+}
+const lvlBar = (p) => bar(p.rep - p.lvlFrom, Math.max(1, p.lvlNext - p.lvlFrom), 'xp');
+
 function statusBar(p) {
   return `<div class="status"><div class="row">
     <div title="HP atsistato +${p.hpRegen} kas 2 min (ne kovoje)">❤ <b>${p.hp}</b>/${p.maxHp}${bar(p.hp, p.maxHp)}</div>
     <div>⚡ <b>${p.ap}</b>/20</div>
     <div>$ <b>${p.cash}</b></div>
-    <div>★ <b>${p.rep}</b></div>
+    <div title="Reputacija – kelia lygį">★ <b>${p.rep}</b></div>
     <div class="heat-${p.heatLevel.id}">🔥 <b>${p.heat}%</b></div>
-    <div title="${esc(p.rank)}"><a href="/char" style="color:inherit">Lv <b>${p.level}</b>${p.stat_points ? ' <span style="color:var(--acc)">+' + p.stat_points + '</span>' : ''}</a>${bar(p.xp, p.xpNext, 'xp')}<div class="mute" style="font-size:10px;line-height:1.2">${esc(p.rank)}</div></div>
+    <div title="${esc(p.rank)}"><a href="/char" style="color:inherit">Lv <b>${p.level}</b>${p.stat_points ? ' <span style="color:var(--acc)">+' + p.stat_points + '</span>' : ''}</a>${lvlBar(p)}<div class="mute" style="font-size:10px;line-height:1.2">${esc(p.rank)}</div></div>
   </div>${p.jailedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/jail" style="color:var(--red)">🚔 Areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min. – užstatas →</a></div>` : ''}
   ${p.sleepMs > 0 ? `<div class="row mute" style="display:block;margin-top:4px">😴 Miegi dar ${Math.ceil(p.sleepMs / 60_000)} min.</div>` : ''}
   ${p.exposedMs > 0 ? `<div class="row" style="display:block;margin-top:4px"><a href="/life" style="color:var(--red)">📰 Skandalas – dar ${Math.ceil(p.exposedMs / 60_000)} min.</a></div>`
@@ -49,7 +58,7 @@ ${flash?.m ? `<div class="flash">${esc(flash.m)}</div>` : ''}${flash?.e ? `<div 
 ${body}
 </div>
 ${p?.fx?.length ? fxOverlay(p) : ''}
-${p ? `<nav class="menu"><div class="row">${MENU.map((m) => `<a href="${m.href}" class="${m.id === active ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.label}</a>`).join('')}</div></nav>` : ''}
+${p ? `<nav class="menu"><div class="row">${menuOf(p).map((m) => `<a href="${m.href}" class="${m.id === active ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.label}</a>`).join('')}</div></nav>` : ''}
 </body></html>`;
 }
 
@@ -75,6 +84,8 @@ function fxOverlay(p) {
         <div class="mute">${esc(f.blurb)}</div><a class="btn" href="/d/${esc(f.id)}">Eiti į rajoną →</a></div>`;
       case 'loot': { const q = qualityOf(f.quality); return `<div class="fx loot q${f.quality}"><div class="fxk">Grobis</div><div class="big">🎁</div>
         <div class="fxt" style="color:${q.color}">${esc(f.name)} ${q.mark}</div><div class="mute">${esc(q.name)} · ${f.slot === 'weapon' ? 'ginklas' : 'šarvai'} +${f.bonus}</div><a class="btn ghost" href="/inv">Į inventorių →</a></div>`; }
+      case 'feature': return `<div class="fx feat"><div class="fxk">Atsivėrė nauja galimybė</div><div class="big">${f.icon}</div><div class="fxt">${esc(f.name)}</div>
+        <div class="mute">${esc(f.text)}</div><a class="btn ghost" href="${esc(f.href)}">Pažiūrėti →</a></div>`;
       case 'daily': return `<div class="fx done"><div class="fxk">Dienos prizas · ${f.day} diena</div><div class="big">🎁</div><div class="fxt">Serija: ${f.streak} d.</div>${rewardChips(f.chips)}</div>`;
       default: return '';
     }
@@ -215,6 +226,7 @@ function locTile(l) {
 const tile = (href, ic, title, sub, color) => `<a class="tile" href="${href}" style="--d:${color}"><span class="ic">${ic}</span><b>${title}</b><span class="mute">${sub}</span></a>`;
 
 export function mapPage({ p, map, flash, events, battle, heist = null, gang = null, story = null, daily = null, missions = null }) {
+  const F = p.features ?? {};
   const alerts = [
     p.jailedMs > 0 && `<a class="alert" href="/jail">🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</a>`,
     battle && '<a class="alert" href="/battle">⚔ Vyksta kova – grįžk į areną</a>',
@@ -231,18 +243,28 @@ export function mapPage({ p, map, flash, events, battle, heist = null, gang = nu
   }).join('');
   const body = `${alerts}
     ${storyCard(story)}
-    <div class="duo">${dailyCard(daily)}${missionsMini(missions)}</div>
+    ${(() => { const duo = [F.daily && dailyCard(daily), F.missions && missionsMini(missions)].filter(Boolean); return duo.length ? `<div class="duo">${duo.join('')}</div>` : ''; })()}
+    ${F.missions ? '' : '<a class="loc helpl" href="/help"><span>❓ Kaip žaisti – 1 minutė</span><span>›</span></a>'}
     <h1>Miestas</h1>${hpRegenNote(p)}
     <div class="city">${city}</div>
     <div class="tiles">
-      ${tile('/life', '🏠', 'Kasdienybė', 'Poilsis, AP ir HP', '#58a8ff')}
-      ${tile('/work', '💼', 'Darbo vietos', 'Švarūs pinigai ir Vardas', '#3fd49a')}
-      ${tile('/g', '🏴', gang ? esc(gang.gang.name) : 'Gauja', gang ? `${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · $${gang.pending}` : ''}` : 'Teritorijos ir duoklė', '#ff5d4a')}
-      ${tile('/inv', '🎒', 'Inventorius', 'Gerinti ir išardyti', '#b892ff')}
+      ${F.life ? tile('/life', '🏠', 'Kasdienybė', 'Poilsis, AP ir HP', '#58a8ff') : ''}
+      ${F.work ? tile('/work', '💼', 'Darbo vietos', 'Švarūs pinigai ir Vardas', '#3fd49a') : ''}
+      ${F.gang ? tile('/g', '🏴', gang ? esc(gang.gang.name) : 'Gauja', gang ? `${gang.owned} teritorijų · galia ${gang.power}${gang.pending ? ` · $${gang.pending}` : ''}` : 'Teritorijos ir duoklė', '#ff5d4a') : ''}
+      ${tile('/inv', '🎒', 'Inventorius', F.inv ? 'Gerinti ir išardyti' : 'Ginklai ir šarvai', '#b892ff')}
+      ${nextLocked(p)}
     </div>
     <h2>Naujienos</h2>
     <div class="card log">${events.map((e) => `<div class="turn">${esc(e.text)}</div>`).join('') || '<span class="mute">Tylu.</span>'}</div>`;
   return layout({ title: 'Žemėlapis', body, p, active: 'map', crumbs: breadcrumb(null), flash });
+}
+
+/** Kita užrakinta sistema – rodoma kaip „greitai“, kad žaidėjas žinotų, kas laukia. */
+function nextLocked(p) {
+  const f = FEATURES.find((x) => !p.features?.[x.id] && !['missions', 'daily', 'npcs'].includes(x.id));
+  if (!f) return '';
+  const step = STORY.find((s) => s.id === f.after);
+  return `<div class="tile soon"><span class="ic">🔒</span><b>${esc(f.name)}</b><div class="mute">Atsivers: „${esc(step?.title ?? '')}“</div></div>`;
 }
 
 export function districtPage({ p, d, flash, turf = [], work = [] }) {
@@ -253,8 +275,8 @@ export function districtPage({ p, d, flash, turf = [], work = [] }) {
     ? `<div style="--d:${t.d}">${hero}<div class="card"><div class="lock">${esc(d.lock)}</div><div class="mute">Kas laukia viduje – sužinosi, kai atsirakins.</div></div></div>`
     : `<div style="--d:${t.d}">${hero}
       <h2>Vietovės</h2><div class="locgrid">${d.locations.map(locTile).join('')}</div>
-      ${work.length ? `<h2>Darbo vietos</h2><div class="locgrid">${work.map((w) => `<a class="ltile" href="/work"><span class="ic">${w.icon}</span><b>${esc(w.name)}</b><div class="mute">${esc(w.blurb)}</div><div class="badges"><span class="pill legal">darbas</span></div></a>`).join('')}</div>` : ''}
-      ${turf.length ? `<h2>Teritorijos</h2>${turfRows(turf)}` : ''}</div>`;
+      ${work.length && p.features?.work ? `<h2>Darbo vietos</h2><div class="locgrid">${work.map((w) => `<a class="ltile" href="/work"><span class="ic">${w.icon}</span><b>${esc(w.name)}</b><div class="mute">${esc(w.blurb)}</div><div class="badges"><span class="pill legal">darbas</span></div></a>`).join('')}</div>` : ''}
+      ${turf.length && p.features?.gang ? `<h2>Teritorijos</h2>${turfRows(turf)}` : ''}</div>`;
   return layout({ title: d.name, body, p, active: 'map', crumbs: breadcrumb(d.id), flash });
 }
 
@@ -325,7 +347,7 @@ export function inventoryPage({ p, v, flash }) {
     return `<div class="opt" style="${it.equipped ? 'border-color:var(--acc)' : ''}">
       <div class="hd"><span><b style="color:${q.color}">${esc(it.def.name)}${it.level ? ` +${it.level}` : ''} ${q.mark}</b>${it.locked ? ' 🔒' : ''}${it.equipped ? ' <span class="chip gain">užsidėta</span>' : ''}
         <div class="mute">${it.def.slot === 'weapon' ? '🗡 ginklas' : '🛡 šarvai'} · ${stat} <b>${itemBonus(it.def, it.level, it.quality)}</b> · kokybė: ${q.name} · Tier ${it.def.tier}</div>
-        <div class="mute" style="font-size:11px">parduoti $${sellPrice(it.def, it.level, it.quality)} (Lombarde) · išardyti → ${scrapValue(it.def, it.level, it.quality)} Scrap</div></span></div>
+        <div class="mute" style="font-size:11px">parduoti $${sellPrice(it.def, it.level, it.quality)} (Lombarde)${p.features?.inv ? ` · išardyti → ${scrapValue(it.def, it.level, it.quality)} Scrap` : ''}</div></span></div>
       ${up ? `<div class="chips">${up.cost.scrap ? `<span class="chip scrap">⚙ ${up.cost.scrap}</span>` : ''}${up.cost.cash ? `<span class="chip cash">$ ${up.cost.cash}</span>` : ''}
         ${up.disabled && up.reason ? `<span class="reason">${esc(up.reason)}</span>` : `<span class="chip ${up.chance >= 0.7 ? 'ch-hi' : up.chance >= 0.45 ? 'ch-mid' : 'ch-lo'}">sėkmė ${Math.round(up.chance * 100)}%</span><span class="chip gain">→ ${esc(up.gain)}</span>`}</div>` : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
@@ -335,9 +357,9 @@ export function inventoryPage({ p, v, flash }) {
   const equipped = v.items.filter((it) => it.equipped);
   const bag = v.items.filter((it) => !it.equipped);
   const body = `<h1>🎒 Inventorius</h1>
-    <div class="card grid2"><div>Vietos: <b>${v.items.length}/${v.cap}</b></div><div>⚙ Scrap: <b>${p.scrap}</b></div>
+    <div class="card grid2"><div>Vietos: <b>${v.items.length}/${v.cap}</b></div>${p.features?.inv ? `<div>⚙ Scrap: <b>${p.scrap}</b></div>` : '<div></div>'}
       <div>🗡 WeaponBonus: <b>${p.weaponBonus}</b></div><div>🛡 DEF viso: <b>${p.totalDef}</b></div></div>
-    <div class="mute">Darbastalis: +1…+${UPGRADE.benchMax} (nuo +4 gali nepavykti). Aukščiau – tik profesionalios dirbtuvės, nuo +5 nesėkmė numuša lygį. Daiktai iškrenta iš kovų, bosų ir apiplėšimų – kuo retesnė kokybė (✦), tuo stipresnis.</div>
+    ${!p.features?.inv ? '<div class="mute">Užsidėk geriausią ginklą ir šarvus. Nereikalingus parduok Lombarde. 🔒 Gerinimas ir ardymas atsivers, kai įveiksi Geležinį.</div>' : `<div class="mute">Darbastalis: +1…+${UPGRADE.benchMax} (nuo +4 gali nepavykti). Aukščiau – tik profesionalios dirbtuvės, nuo +5 nesėkmė numuša lygį. Daiktai iškrenta iš kovų, bosų ir apiplėšimų – kuo retesnė kokybė (✦), tuo stipresnis.</div>`}
     <h2>Užsidėta</h2>${equipped.map(card).join('') || '<div class="card mute">Nieko neužsidėjęs.</div>'}
     <h2>Krepšys</h2>${bag.map(card).join('') || '<div class="card mute">Tuščia. Pirk Lombarde arba laimėk kovose.</div>'}
     ${junk ? `<div class="opt"><div class="hd"><span><b>${esc(junk.label)}</b><div class="mute">${esc(junk.sub)} → ${esc(junk.gain)}</div></span>${miniBtn(junk, 'Išardyti')}</div></div>` : ''}
@@ -360,15 +382,15 @@ export function shadowCard(p) {
 
 export function lifePage({ p, options, flash }) {
   const body = `<h1>🏠 Kasdienybė</h1><div class="mute">Ne vien gatvė: pailsėk, pavalgyk, pasirodyk viešai.</div>
-    ${shadowCard(p)}${hpRegenNote(p)}
+    ${p.features?.shadow ? shadowCard(p) : ''}${hpRegenNote(p)}
     ${groupOptions(options, 'life', '', '/life/do')}
-    <a class="loc" href="/work"><span>💼 Darbo vietos – švarūs pinigai ir Vardas</span><span>›</span></a>`;
+    ${p.features?.work ? '<a class="loc" href="/work"><span>💼 Darbo vietos – švarūs pinigai</span><span>›</span></a>' : ''}`;
   return layout({ title: 'Kasdienybė', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Kasdienybė', href: '/life' }], flash });
 }
 
 export function workPage({ p, options, flash }) {
   const body = `<h1>💼 Darbo vietos</h1><div class="mute">Legalus darbas visada pavyksta: mažina Heat, kelia Vardą. Kuo daugiau pamainų – tuo aukštesnės pareigos ir alga.</div>
-    <div class="card">🙂 Vardas: <b>${p.vardas}</b> · 🌑 ${esc(p.shadow.name)}${p.exposedMs > 0 ? ' · <span class="reason">📰 skandalas – alga perpus</span>' : ''}</div>
+    ${p.features?.shadow ? `<div class="card">🙂 Vardas: <b>${p.vardas}</b> · 🌑 ${esc(p.shadow.name)}${p.exposedMs > 0 ? ' · <span class="reason">📰 skandalas – alga perpus</span>' : ''}</div>` : ''}
     ${groupOptions(options, 'work', '', '/work/do')}`;
   return layout({ title: 'Darbo vietos', body, p, active: 'hustles', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Darbo vietos', href: '/work' }], flash });
 }
@@ -558,7 +580,7 @@ function nextFightsHtml(p, next) {
       <span class="nfe">${esc(o.enemy ? o.enemy.name : o.label)}</span>
       <span class="nfc">${o.cost?.ap ? `⚡ ${o.cost.ap} AP` : 'be AP'}${o.cost?.cash ? ` · $${o.cost.cash}` : ''}${o.chance != null ? ` · ~${pct(o.chance)}` : ''}</span></button></form>`).join('')}</div>
     ${next.filter((o) => o.disabled && o.reason).slice(0, 1).map((o) => `<div class="reason nfr">${esc(o.reason)}</div>`).join('')}
-    ${hpLow ? `<div class="nfh"><a href="/l/nelegali-klinika">💉 Klinika</a><a href="/life">🍢 Kasdienybė</a><span class="mute">HP +${p.hpRegen} kas 2 min.</span></div>` : ''}`;
+    ${hpLow ? `<div class="nfh"><a href="/l/nelegali-klinika">💉 Klinika</a>${p.features?.life ? '<a href="/life">🍢 Kasdienybė</a>' : ''}<span class="mute">HP +${p.hpRegen} kas 2 min.</span></div>` : ''}`;
 }
 
 export function battlePage({ p, battle, consumables, flash, debug, next = [] }) {
@@ -603,9 +625,9 @@ export function charPage({ p, gear, consumables, flash }) {
   const pts = p.stat_points;
   const body = `<h1>🧍 ${esc(p.username)}</h1><div class="mute">Lygis ${p.level} · ${esc(p.rank)} · Tier ${p.tier} · ${p.wins}W / ${p.losses}L · areštų: ${p.arrests}</div>
     ${hpRegenNote(p)}
-    <h2>Vardas ir Šešėlis</h2>${shadowCard(p)}
-    <h2>Lygis</h2><div class="card">XP: <b>${p.xp}</b> / ${p.xpNext}${bar(p.xp, p.xpNext, 'xp')}
-      <div class="mute" style="margin-top:6px">XP gauni už pergales (Rep × 2), sukimus ir misijas; už pralaimėjimą – 20%. Kiekvienas lygis – 2 stato taškai. Bokso salė (Tier 2) – papildomas kėlimas už AP ir $.</div></div>
+    ${p.features?.shadow ? `<h2>Vardas ir Šešėlis</h2>${shadowCard(p)}` : ''}
+    <h2>Lygis</h2><div class="card">★ Reputacija: <b>${p.rep}</b>${p.level < 30 ? ` · iki ${p.level + 1} lygio: <b>${p.lvlNext - p.rep}</b>` : ''}${lvlBar(p)}
+      <div class="mute" style="margin-top:6px">Lygį kelia Reputacija (★): pergalės, sukimai, užduotys. Pralaimėjus – 20% (pamoka). Kiekvienas lygis – 2 stato taškai.</div></div>
     ${pts ? `<h2>Laisvi stato taškai: ${pts}</h2>${Object.entries(TRAIN_STATS).map(([k, l]) => `<div class="opt"><form method="post" action="/char/stat"><div class="hd">
       <span><b>${l}: ${p[k]} → ${p[k] + 1}</b><div class="mute">${{ str: 'Žala +1', def: 'Gaunama žala -0.6', agi: 'Kritas +1%, sukimų sėkmė +0.5%, iniciatyva', vit: `MaxHP ${p.maxHp} → ${p.maxHp + 10}` }[k]}</div></span>
       <button name="stat" value="${k}">+1</button></div></form></div>`).join('')}` : ''}
@@ -613,10 +635,10 @@ export function charPage({ p, gear, consumables, flash }) {
       ${Object.entries(TRAIN_STATS).map(([k, l]) => `<div>${l}: <b>${p[k]}</b></div>`).join('')}
       <div>MaxHP: <b>${p.maxHp}</b></div><div>WeaponBonus: <b>${p.weaponBonus}</b></div>
       <div>DEF viso: <b>${p.totalDef}</b></div><div>Kritas: <b>${Math.round(Math.min(0.4, 0.05 + 0.01 * p.agi) * 100)}%</b></div>
-      <div>Scrap: <b>${p.scrap}</b></div><div>Bankas: <b>$${p.bank}</b></div></div>
+      ${p.features?.inv ? `<div>Scrap: <b>${p.scrap}</b></div>` : ''}<div>Bankas: <b>$${p.bank}</b></div></div>
     <h2>Įranga</h2><div class="card">${['weapon', 'armor'].map((slot) => { const g = gear.find((x) => x.equipped && x.def.slot === slot);
       return `<div>${slot === 'weapon' ? '🗡' : '🛡'} ${g ? `<b style="color:${qualityOf(g.quality).color}">${esc(g.def.name)}${g.level ? ` +${g.level}` : ''} ${qualityOf(g.quality).mark}</b>` : '<span class="mute">nieko</span>'}</div>`; }).join('')}
-      <a class="loc" href="/inv" style="margin-top:6px"><span>🎒 Inventorius (${gear.length}) – gerinti, išardyti</span><span>›</span></a></div>
+      <a class="loc" href="/inv" style="margin-top:6px"><span>🎒 Inventorius (${gear.length})${p.features?.inv ? ' – gerinti, išardyti' : ''}</span><span>›</span></a></div>
     <h2>Consumable</h2><div class="card">${consumables.map((c) => `${esc(c.def.name)} ×${c.qty}`).join(' · ') || '<span class="mute">Nėra (Juodoji rinka)</span>'}</div>
     <h2>Heat taisyklės</h2><div class="card">${HEAT_LEVELS.map((l) => `<div class="heat-${l.id}" style="${l.id === p.heatLevel.id ? 'font-weight:700' : ''}">${l.min}–${l.max}% ${esc(l.name)}: <span class="mute">${esc(l.rules.join(', ') || 'normalu')}</span></div>`).join('')}</div>
     <h2>Nustatymai</h2><div class="card" style="display:flex;gap:6px">
@@ -645,4 +667,30 @@ export function jailPage({ p, jail, flash }) {
       ${p.cash < jail.bail ? `<div class="reason">Trūksta $ (${p.cash}/${jail.bail})</div>` : ''}</form></div>`
     : '<h1>🚔 Areštinė</h1><div class="card mute">Tu laisvas. Kol kas.</div>';
   return layout({ title: 'Areštinė', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Areštinė', href: '/jail' }], flash });
+}
+
+// ── Kaip žaisti ──
+export function helpPage({ p, flash }) {
+  const F = p.features ?? {};
+  const open = FEATURES.filter((f) => F[f.id]);
+  const locked = FEATURES.filter((f) => !F[f.id]);
+  const body = `<h1>❓ Kaip žaisti</h1>
+    <div class="card help">
+      <div class="hs"><span class="hn">1</span><div><b>Sek siužetą.</b> Žemėlapio viršuje – „Kelias į Karūną“: vienas tikslas, aiškiai parašyta, ką daryti. Įvykdei – atsiimk atlygį.</div></div>
+      <div class="hs"><span class="hn">2</span><div><b>Kovok arenoje.</b> Kova – kas ėjimą renkiesi veiksmą. Žiūrėk, ką priešas ketina (ženklas virš jo), ir atsakyk: 🛡 Skydas sustabdo 👊 Smūgį, 👊 Smūgis nutraukia 💥 Galingą, 💥 Galingas pramuša 🛡 Skydą.</div></div>
+      <div class="hs"><span class="hn">3</span><div><b>Gauk ★ Reputaciją ir $.</b> ★ kelia lygį (+2 stato taškai „Veikėjas“), $ – įrangai Lombarde.</div></div>
+      <div class="hs"><span class="hn">4</span><div><b>Įveik bosą</b> – atsivers kitas rajonas. Iš viso 4 rajonai, viršuje – Karūna.</div></div>
+      <div class="hs"><span class="hn">5</span><div><b>Pavargai?</b> ❤ HP ir ⚡ AP atsistato patys (HP +1% kas 2 min., AP +1 kas 3 min.). Greičiau – Klinika${F.life ? ' arba 🏠 Kasdienybė (miegas +8 AP)' : ''}.</div></div>
+    </div>
+    <h2>Skaičiai viršuje</h2><div class="card grid2 legend">
+      <div>❤ <b>HP</b> – gyvybė. Mažiau nei 25% – kovoti negalima.</div>
+      <div>⚡ <b>AP</b> – energija veiksmams (kova 2–4, sukimas 1–3).</div>
+      <div>$ <b>Pinigai</b> – įranga, gydymas, statymai.</div>
+      <div>★ <b>Reputacija</b> – kelia lygį ir atrakina rajonus.</div>
+      <div>🔥 <b>Heat</b> – policijos dėmesys. Daug nusikaltimų → baudos, areštas.</div>
+      <div>Lv <b>Lygis</b> – juosta rodo, kiek ★ liko iki kito.</div>
+    </div>
+    ${open.length ? `<h2>Atsivėrė</h2>${open.map((f) => `<a class="loc" href="${f.href}"><span>${f.icon} <b>${esc(f.name)}</b><div class="mute">${esc(f.text)}</div></span><span>›</span></a>`).join('')}` : ''}
+    ${locked.length ? `<h2>Dar laukia</h2><div class="card">${locked.map((f) => `<div class="mute">🔒 ${esc(f.name)} – atsivers: „${esc(STORY.find((s) => s.id === f.after)?.title ?? '')}“</div>`).join('')}</div>` : ''}`;
+  return layout({ title: 'Kaip žaisti', body, p, active: 'help', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Kaip žaisti', href: '/help' }], flash });
 }

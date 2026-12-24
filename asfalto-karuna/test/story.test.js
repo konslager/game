@@ -12,7 +12,7 @@ import * as V from '../src/web/views.js';
 const DAY = 86_400_000;
 function setup() {
   let t = Date.UTC(2026, 11, 20, 12);
-  const game = new Game(openDb(), { now: () => t, rng: Object.assign(() => 0.5, { int: (a) => a }) });
+  const game = new Game(openDb(), { allFeatures: true, now: () => t, rng: Object.assign(() => 0.5, { int: (a) => a }) });
   const id = game.register('Tadas', 'slaptas1');
   const set = (fields) => { const p = game.getPlayer(id); Object.assign(p, fields); game.savePlayer(p); return game.getPlayer(id); };
   return { game, id, set, advance: (ms) => { t += ms; }, p: () => game.getPlayer(id) };
@@ -86,13 +86,13 @@ test('dienos prizas: kartą per dieną, serija auga, praleidus – iš naujo; 7 
 test('naujas rajonas ir lygis → pranešimai ekrane', () => {
   const { game, id, set } = setup();
   game.clearFx(id, 1e9);
-  set({ level: 5, rep: 300, bosses: ['gelezinis'] });
+  set({ rep: 500, bosses: ['gelezinis'] });
   const p = game.getPlayer(id);
   assert.ok(p.fx.some((f) => f.kind === 'tier' && f.id === 't2'));
   game.clearFx(id, 1e9);
   assert.ok(!game.getPlayer(id).fx.some((f) => f.kind === 'tier'), 'tik vieną kartą');
   const q = game.getPlayer(id);
-  game.gainXp(q, 10_000);
+  q.rep += 2000;
   game.savePlayer(q);
   assert.ok(game.getPlayer(id).fx.some((f) => f.kind === 'levelup'));
 });
@@ -135,4 +135,37 @@ test('po kovos: „Dar kartą“ ir laimėjus „Kitas priešas“ – ta pati p
   const n2 = game.nextFights(game.getPlayer(id), low);
   assert.deepEqual(n2.map((o) => o.key), ['fight:petras'], 'pralaimėjus – tik „Dar kartą“');
   assert.match(n2[0].reason, /HP/);
+});
+
+test('sistemos atsiveria pamažu: pradžioje tik pagrindas, vėliau – pagal siužetą, su pranešimu', () => {
+  let t = Date.UTC(2026, 11, 20, 12);
+  const game = new Game(openDb(), { now: () => t, rng: Object.assign(() => 0.5, { int: (a) => a }) });
+  const id = game.register('Naujas', 'slaptas1');
+  let p = game.getPlayer(id);
+  for (const f of ['life', 'work', 'inv', 'gang', 'heists', 'shadow', 'missions', 'daily', 'npcs']) assert.equal(p.features[f], false, f);
+  // ne per daug pranešimų pradžioje
+  assert.ok(!p.fx.some((f) => f.kind === 'feature'));
+  const map = V.mapPage({ p, map: game.mapView(p), events: [], story: game.storyView(p), daily: game.dailyPrize(p), missions: game.missions(p) });
+  assert.ok(!map.includes('href="/life"') && !map.includes('href="/g"') && !map.includes('href="/work"'));
+  assert.ok(map.includes('Kaip žaisti') && !map.includes('Misijos/Top'));
+  assert.ok(!map.includes('Šešėlis'));
+  assert.throws(() => game.lifePerform(id, 'kebabas'), /dar neatsivėrė/);
+  assert.throws(() => game.claimDaily(id), /dar neatsivėrė/);
+  assert.equal(game.heistsFor(p).length, 0);
+  // inventorius: užsidėti galima, gerinti – ne
+  assert.ok(game.inventoryOptions(p).every((o) => /^(equip|lock):/.test(o.key)));
+  // šešėlis nekaupiamas, kol neatsivėrė
+  p.crime = 0; game.crimeAct(p, 10); assert.equal(p.crime, 0);
+  // įvykdžius „Gatvės pinigai“ – atsiveria Kasdienybė su vienu pranešimu
+  game.clearFx(id, 1e9);
+  const q = game.getPlayer(id); q.story_step = STORY.findIndex((s) => s.id === 'pinigai') + 1; game.savePlayer(q);
+  p = game.getPlayer(id);
+  assert.equal(p.features.life, true);
+  assert.deepEqual(p.fx.filter((f) => f.kind === 'feature').map((f) => f.id).sort(), ['daily', 'life', 'missions']);
+  game.clearFx(id, 1e9);
+  assert.equal(game.getPlayer(id).fx.filter((f) => f.kind === 'feature').length, 0, 'tik vieną kartą');
+  // Tier 3 – viskas atvira
+  const r = game.getPlayer(id); r.rep = 9999; r.bosses = ['gelezinis', 'kapitonas']; game.savePlayer(r);
+  assert.ok(Object.values(game.getPlayer(id).features).every(Boolean));
+  assert.ok(V.helpPage({ p: game.getPlayer(id) }).includes('Atsivėrė'));
 });

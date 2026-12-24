@@ -13,7 +13,7 @@ const H = 3_600_000;
 
 function setup(...rng) {
   let t = Date.UTC(2026, 11, 20, 12);
-  const game = new Game(openDb(), { now: () => t, rng: scripted(...(rng.length ? rng : [0.5])) });
+  const game = new Game(openDb(), { allFeatures: true, now: () => t, rng: scripted(...(rng.length ? rng : [0.5])) });
   const id = game.register('Tadas', 'slaptas1');
   const set = (fields) => { const p = game.getPlayer(id); Object.assign(p, fields); game.savePlayer(p); return game.getPlayer(id); };
   return { game, id, set, advance: (ms) => { t += ms; }, p: () => game.getPlayer(id), now: () => t };

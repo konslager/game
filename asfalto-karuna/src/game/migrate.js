@@ -16,6 +16,7 @@ const PLAYER_COLUMNS = {
   login_day: 'INTEGER NOT NULL DEFAULT 0',     // paskutinė diena, kai atsiimtas dienos prizas
   login_streak: 'INTEGER NOT NULL DEFAULT 0',
   tier_seen: 'INTEGER NOT NULL DEFAULT 1',     // aukščiausias Tier, apie kurį jau parodytas pranešimas
+  features_seen: "TEXT NOT NULL DEFAULT ''",  // atsivėrusios sistemos, apie kurias jau pranešta (',life,inv,')
 };
 
 const INVENTORY_COLUMNS = {

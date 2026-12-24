@@ -13,11 +13,22 @@ export const maxHp = (vit) => 60 + vit * 10;
 // XP ≠ Rep: XP kelia lygį (statų taškai), Rep – reputacija (rangas, rajonų atrakinimas).
 // Sąmoningai lėta: 2 taškai per lygį; statų sumos atitinka balanso build'us
 // (T2 įėjimas ~5 lvl, T3 ~10, T4 ~15), tad priešai nesusilpnėja.
-export const XP_PER_REP = 2;            // kovų / sukimų / misijų XP = Rep × 2
+export const XP_PER_REP = 2;            // (senas) – nebenaudojama: lygis skaičiuojamas iš Rep
 export const LOSS_XP_SHARE = 0.2;       // pralaimėjus – 20% XP
 export const STAT_POINTS_PER_LEVEL = 2;
 export const MAX_LEVEL = 30;
-export const xpToNext = (level) => Math.round(60 * level ** 1.5);
+export const xpToNext = (level) => Math.round(60 * level ** 1.5); // (senas)
+// Vienas progreso skaičius – Reputacija. Lygis = kiek Rep surinkta (ta pati kreivė, kaip seniau XP = Rep × 2):
+// 5 lygis ≈ 510 Rep, 10 ≈ 3330, 15 ≈ 9600.
+const LVL_REP = [0, 0];
+for (let l = 2; l <= 30; l++) LVL_REP[l] = LVL_REP[l - 1] + xpToNext(l - 1) / 2;
+export const repForLevel = (level) => Math.round(LVL_REP[Math.max(1, Math.min(30, level))]);
+export function levelForRep(rep) {
+  let l = 1;
+  while (l < MAX_LEVEL && rep >= repForLevel(l + 1)) l++;
+  return l;
+}
+export const LOSS_REP_SHARE = 0.2;      // pralaimėjus – 20% priešo Rep (pamoka)
 
 // ── Heat lygiai ──
 export const HEAT_LEVELS = [

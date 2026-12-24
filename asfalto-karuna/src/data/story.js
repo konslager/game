@@ -55,10 +55,10 @@ export const STORY = [
   { id: 'vardas', chapter: 1, title: 'Vardas kieme',
     scene: [
       S(...ZIOGAS, '„Apie tave jau šnabžda prie kioskų. Bet Geležinis tavęs dar nemato.“'),
-      S(...ZIOGAS, '„Užaugink raumenis. Kiekvienas lygis – 2 taškai „Veikėjo“ ekrane. Nepamiršk jų išdalinti.“'),
+      S(...ZIOGAS, '„Kuo daugiau Rep – tuo aukštesnis lygis. Kiekvienas lygis – 2 taškai „Veikėjo“ ekrane. Nepamiršk jų išdalinti.“'),
     ],
     goal: { type: 'state', stat: 'level', target: 3 }, goalText: 'Pasiek 3 lygį',
-    hint: 'XP: pergalės (Rep × 2), sukimai, misijos. Laisvus taškus dalink „Veikėjas“.', href: '/char',
+    hint: 'Rep gauni už pergales, sukimus ir užduotis. Laisvus taškus dalink „Veikėjas“.', href: '/char',
     reward: { cash: 100, rep: 15 } },
   { id: 'gelezinis', chapter: 1, title: 'Geležinis',
     scene: [
@@ -74,7 +74,7 @@ export const STORY = [
       S(...ZIOGAS, '„Dokuose tavęs nepažįsta. Kol neturi vardo, ten neįleis.“'),
     ],
     goal: { type: 'state', stat: 'tier', target: 2 }, goalText: 'Atsirakink Dokus ir Sandėlius',
-    hint: 'Reikia 5 lygio ir 300 Rep (žr. žemėlapį).', href: '/map',
+    hint: 'Reikia 500 Rep (žr. žemėlapį).', href: '/map',
     reward: { cash: 150, scrap: 5 } },
 
   // ── II skyrius: Dokai ──
@@ -116,7 +116,7 @@ export const STORY = [
       S(...ZIOGAS, '„Centre tavęs nepažįsta. Dar ne.“'),
     ],
     goal: { type: 'state', stat: 'tier', target: 3 }, goalText: 'Atsirakink Naktinį Centrą',
-    hint: 'Reikia 10 lygio ir 900 Rep.', href: '/map',
+    hint: 'Reikia 3300 Rep.', href: '/map',
     reward: { cash: 400, scrap: 15 } },
 
   // ── III skyrius: Naktinis Centras ──
@@ -147,7 +147,7 @@ export const STORY = [
       S('🕶', 'Šešėlis', '„Jis… lauks tavęs… viršuje.“'),
     ],
     goal: { type: 'state', stat: 'tier', target: 4 }, goalText: 'Atsirakink Sindikato Bokštą',
-    hint: 'Reikia 15 lygio ir 2000 Rep.', href: '/map',
+    hint: 'Reikia 9600 Rep.', href: '/map',
     reward: { cash: 800, scrap: 25 } },
 
   // ── IV skyrius: Bokštas ──

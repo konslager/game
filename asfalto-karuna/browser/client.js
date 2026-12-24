@@ -7,6 +7,7 @@ import { getHeist } from '../src/data/heists.js';
 import { getNpc, npcAt } from '../src/data/npcs.js';
 import { getTerritory, territoriesIn, getRivalGang } from '../src/data/gangs.js';
 import { WORKPLACES } from '../src/data/life.js';
+import { ROUTE_FEATURE, getFeature } from '../src/data/features.js';
 import * as V from '../src/web/views.js';
 import schema from './schema.js';
 
@@ -55,7 +56,11 @@ function view(route) {
   if (!userId) return startPage();
   const p = game.getPlayer(userId);
   const [, a, b] = route.split('/');
+  const fid = ROUTE_FEATURE[a];
+  if (fid && !p.features[fid]) { const f = getFeature(fid); flash = { e: `${f.icon} ${f.name} dar neatsivėrė – sek siužetą.` }; return view('/map'); }
   switch (a) {
+    case 'help':
+      return V.helpPage({ p, flash });
     case '': case 'map':
       return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId), gang: game.gangBanner(p), story: game.storyView(p), daily: game.dailyPrize(p), missions: game.missions(p) });
     case 'story':
@@ -78,7 +83,7 @@ function view(route) {
         ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
       }[loc.type] ?? '';
       const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
-    const npc = npcAt(loc.id);
+    const npc = p.features.npcs ? npcAt(loc.id) : null;
     const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
       return V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra });
     }
@@ -115,7 +120,7 @@ function view(route) {
     case 'hustles': {
       const sections = game.sections(p, ['hustle', 'contracts', 'council']);
       return V.hubListPage({ p, title: 'Sukimai', active: 'hustles', sections, flash,
-        intro: `<a class="loc" href="/work"><span>💼 Švarūs darbai – Darbo vietos</span><span>›</span></a><div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}` });
+        intro: `${p.features.work ? '<a class="loc" href="/work"><span>💼 Švarūs darbai – Darbo vietos</span><span>›</span></a>' : ''}<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}` });
     }
     case 'char':
       return V.charPage({ p, gear: game.gearOf(userId), consumables: game.consumablesOf(userId), flash }).replace(

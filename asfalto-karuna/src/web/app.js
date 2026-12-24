@@ -6,6 +6,7 @@ import { getHeist } from '../data/heists.js';
 import { getNpc, npcAt } from '../data/npcs.js';
 import { getTerritory, territoriesIn, getRivalGang } from '../data/gangs.js';
 import { WORKPLACES } from '../data/life.js';
+import { ROUTE_FEATURE, getFeature } from '../data/features.js';
 import * as V from './views.js';
 
 const COOKIE = 'ak_sid';
@@ -37,7 +38,16 @@ export function createApp(game) {
     req.flash = { m: req.query.m, e: req.query.e };
     next();
   });
-  const auth = (req, res, next) => (req.user ? next() : res.redirect(303, '/'));
+  const auth = (req, res, next) => {
+    if (!req.user) return res.redirect(303, '/');
+    // Neatsivėrusios sistemos: tiesioginė nuoroda → žemėlapis su paaiškinimu
+    const fid = ROUTE_FEATURE[req.path.split('/')[1]];
+    if (fid && req.method === 'GET') {
+      const p = game.getPlayer(req.user.id);
+      if (!p.features[fid]) { const f = getFeature(fid); return back(res, '/map', { e: `${f.icon} ${f.name} dar neatsivėrė – sek siužetą.` }); }
+    }
+    next();
+  };
   const login = (res, userId) => {
     const token = createSession(game.db, userId, game.now());
     res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}`);
@@ -99,7 +109,7 @@ export function createApp(game) {
       ownArena: p.arena_level ? `<div class="card">Arenos lygis: <b>${p.arena_level}</b></div>` : '',
     }[loc.type] ?? '';
     const heists = lock ? '' : V.heistLinks(game.heistList(p, loc.id));
-    const npc = npcAt(loc.id);
+    const npc = p.features.npcs ? npcAt(loc.id) : null;
     const npcHtml = npc ? V.npcCard(game.npcSummary(p, npc)) : '';
     res.send(V.locationPage({ p, loc, lock, opts: lock ? [] : game.options(p, loc), flash: req.flash, extra: npcHtml + (heists ? `<h2>🎯 Apiplėšimas</h2>${heists}` : '') + extra }));
   });
@@ -181,9 +191,11 @@ export function createApp(game) {
     const sections = game.sections(p, ['hustle', 'contracts', 'council']);
     res.send(V.hubListPage({
       p, title: 'Sukimai', active: 'hustles', sections, flash: req.flash,
-      intro: `<a class="loc" href="/work"><span>💼 Švarūs darbai – Darbo vietos</span><span>›</span></a><div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}`,
+      intro: `${p.features.work ? '<a class="loc" href="/work"><span>💼 Švarūs darbai – Darbo vietos</span><span>›</span></a>' : ''}<div class="card mute">Heat ${p.heat}% (${p.heatLevel.name}). ${p.heatLevel.rules.join(', ') || 'Jokių baudų.'}</div>${(() => { const l = V.heistLinks(game.heistList(p)); return l ? `<h2>🎯 Planuoti apiplėšimai</h2>${l}` : ''; })()}`,
     }));
   });
+
+  app.get('/help', auth, (req, res) => res.send(V.helpPage({ p: game.getPlayer(req.user.id), flash: req.flash })));
 
   app.get('/char', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);

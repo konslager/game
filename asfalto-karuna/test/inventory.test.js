@@ -10,7 +10,7 @@ const scripted = (...vals) => { let i = 0; const r = () => vals[Math.min(i++, va
 
 function setup(...rng) {
   let t = Date.UTC(2026, 11, 20, 12);
-  const game = new Game(openDb(), { now: () => t, rng: scripted(...(rng.length ? rng : [0.99])) });
+  const game = new Game(openDb(), { allFeatures: true, now: () => t, rng: scripted(...(rng.length ? rng : [0.99])) });
   const id = game.register('Tadas', 'slaptas1');
   const set = (fields) => { const p = game.getPlayer(id); Object.assign(p, fields); game.savePlayer(p); return game.getPlayer(id); };
   const give = (gid, level = 0, quality = 0) => game.db.prepare('INSERT INTO inventory (user_id, item_id, level, quality) VALUES (?,?,?,?)').run(id, gid, level, quality).lastInsertRowid;
@@ -63,7 +63,7 @@ test('nuo +4 gali nepavykti: prarandamos medžiagos; nuo +5 – lygis krenta', (
   assert.match(r.msg, /Nepavyko/);
   assert.equal(game.gearOf(id)[0].level, 3);
   assert.ok(p().scrap < 500);
-  set({ level: 20, rep: 2000, bosses: ['gelezinis', 'kapitonas'] });
+  set({ level: 20, rep: 3300, bosses: ['gelezinis', 'kapitonas'] });
   game.db.prepare('UPDATE inventory SET level = 6 WHERE id = ?').run(k);
   const r2 = game.perform(id, 'modu-dirbtuves', `up:${k}`);
   assert.match(r2.msg, /sugadintas: \+6 → \+5/);
