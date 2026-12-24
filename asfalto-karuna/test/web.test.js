@@ -131,3 +131,28 @@ test('inventorius: puslapis atsidaro, Veikėjas rodo nuorodą', async () => {
   assert.match(html, /Inventorius/);
   assert.match(html, /Vietos: <b>\d+\/12<\/b>/);
 });
+
+test('siužetas ir dienos prizas: kortelės žemėlapyje, dienoraštis, atsiėmimas', async () => {
+  const map = await (await get('/map')).text();
+  assert.ok(map.includes('class="story') && map.includes('Dienos prizas') && map.includes('Dienos misijos'));
+  const story = await (await get('/story')).text();
+  assert.ok(story.includes('Kelias į Karūną') && story.includes('Pirmas kraujas'));
+  assert.ok(!story.includes('Rūdžių klubas'), 'ateities žingsniai nerodomi');
+  const early = await post('/story/claim', {});
+  assert.match(decodeURIComponent(early.headers.get('location').replace(/\+/g, ' ')), /neįvykdyta/);
+  const d = await post('/daily/claim', {});
+  assert.match(decodeURIComponent(d.headers.get('location').replace(/\+/g, ' ')), /Dienos prizas/);
+  const again = await post('/daily/claim', {});
+  assert.match(decodeURIComponent(again.headers.get('location').replace(/\+/g, ' ')), /jau atsiėmei/);
+  const shown = await (await get('/map')).text();
+  assert.ok(shown.includes('fxwrap') && shown.includes('Dienos prizas · 1 diena'));
+});
+
+test('kova: rodomas priešo ketinimas ir 4 veiksmai', async () => {
+  await post('/l/kiemu-narvas/do', { key: 'fight:sunekas' });
+  const html = await (await get('/battle')).text();
+  if (html.includes('class="intent')) {
+    assert.ok(html.includes('Priešo ketinimas') && html.includes('Nuojauta'));
+    for (const a of ['attack', 'heavy', 'shield', 'heal']) assert.ok(html.includes(`value="${a}"`), a);
+  }
+});

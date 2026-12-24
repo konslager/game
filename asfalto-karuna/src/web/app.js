@@ -68,8 +68,14 @@ export function createApp(game) {
   // ── Navigacija: Miestas → Rajonas → Vietovė ──
   app.get('/map', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);
-    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id), heist: game.activeHeist(p.user_id), gang: game.gangBanner(p) }));
+    res.send(V.mapPage({ p, map: game.mapView(p), flash: req.flash, events: game.events(p.user_id), battle: game.activeBattleRow(p.user_id), heist: game.activeHeist(p.user_id), gang: game.gangBanner(p), story: game.storyView(p), daily: game.dailyPrize(p), missions: game.missions(p) }));
   });
+  app.get('/story', auth, (req, res) => {
+    const p = game.getPlayer(req.user.id);
+    res.send(V.storyPage({ p, v: game.storyView(p), flash: req.flash }));
+  });
+  app.post('/story/claim', auth, act((req, res) => back(res, safeRet(req.body.ret) ?? '/map', { m: game.claimStory(req.user.id).msg })));
+  app.post('/daily/claim', auth, act((req, res) => back(res, '/map', { m: game.claimDaily(req.user.id).msg })));
 
   app.get('/d/:id', auth, (req, res) => {
     const p = game.getPlayer(req.user.id);

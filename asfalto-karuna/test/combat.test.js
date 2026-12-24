@@ -112,3 +112,38 @@ test('consumable: neužima ėjimo, 1 per ėjimą', () => {
   b = useConsumable(resolveTurn(b, 'shield'), 'player', getConsumable('adrenalinas'));
   assert.ok(b.player.effects.some((e) => e.id === 'adrenaline'));
 });
+
+// ── Trikampis: Smūgis > Galingas > Skydas > Smūgis ──
+test('Galingas smūgis: ×1.5 žalos ir pramuša skydą (gynėjas išmuštas, be kontratakos)', () => {
+  const dmg = (b, who, kind) => Number(b.log.find((l) => l.who === who && l.kind === kind).text.match(/(\d+) žalos/)[1]);
+  const quick = resolveTurn(battle({ str: 20 }, { maxHp: 999 }, 4), 'attack', { enemyAction: 'heal' });
+  const heavy = resolveTurn(battle({ str: 20 }, { maxHp: 999 }, 4), 'heavy', { enemyAction: 'heal' });
+  assert.ok(dmg(heavy, 'player', 'heavy') > dmg(quick, 'player', 'attack') * 1.3);
+  const pierced = resolveTurn(battle({ str: 20 }, { maxHp: 999 }, 4), 'heavy', { enemyAction: 'shield' });
+  assert.match(pierced.log.find((l) => l.kind === 'heavy').text, /PRAMUŠA SKYDĄ/);
+  assert.ok(pierced.enemy.effects.some((e) => e.id === 'staggered'));
+  assert.ok(!pierced.enemy.effects.some((e) => e.id === 'counterReady'));
+});
+
+test('Greitas smūgis sužlugdo galingą: galingas nepadaro žalos', () => {
+  const b = resolveTurn(battle({}, { maxHp: 999 }, 5), 'attack', { enemyAction: 'heavy' });
+  const line = b.log.find((l) => l.who === 'enemy' && l.kind === 'heavy');
+  assert.match(line.text, /PERTRAUKTAS/);
+  assert.equal(b.player.hp, b.player.maxHp);
+});
+
+test('Ketinimas: priešo veiksmas nuspręstas iš anksto ir įvykdomas; rodomas su nurodytu tikslumu', async () => {
+  const { planIntent, tellAccuracy } = await import('../src/engine/combat.js');
+  let honest = 0, n = 0;
+  for (let s = 1; s <= 200; s++) {
+    const b = planIntent(battle({}, { maxHp: 999 }, s));
+    const planned = b.intent.decision.action;
+    if (b.intent.shown === planned) honest++;
+    n++;
+    const after = resolveTurn(b, 'shield');
+    assert.equal(after.enemy.history.at(-1), b.enemy.stamina >= getAvailableActions(b, b.enemy).find((a) => a.id === planned).staminaCost ? planned : 'shield');
+    assert.ok(after.intent, 'po ėjimo suplanuotas kitas ketinimas');
+  }
+  const acc = tellAccuracy(battle({}, { maxHp: 999 }, 1));
+  assert.ok(Math.abs(honest / n - acc) < 0.1, `tikslumas ${honest / n} vs ${acc}`);
+});

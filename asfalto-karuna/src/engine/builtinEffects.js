@@ -7,9 +7,9 @@ registerEffect({
   id: 'guard', name: 'Skydas', kind: 'buff', defaultTurns: 1,
   describe: (e) => `-${Math.round(e.data.reduction * 100)}% žalos`,
   hooks: {
-    modifyIncomingDamage: ({ effect }, dmg) => dmg * (1 - effect.data.reduction),
-    onDamageTaken: ({ battle, fighter, attacker }) => {
-      if (!attacker) return;
+    modifyIncomingDamage: ({ effect, action }, dmg) => dmg * (1 - effect.data.reduction * (action === 'heavy' ? 1 - COMBAT.heavyPierce : 1)),
+    onDamageTaken: ({ battle, fighter, attacker, action }) => {
+      if (!attacker || action === 'heavy') return;
       fighter.stamina = Math.min(fighter.maxStamina, fighter.stamina + COMBAT.guardStaminaRefund);
       applyEffect(battle, fighter, 'counterReady', { turns: 2 });
     },
@@ -23,6 +23,18 @@ registerEffect({
     modifyOutgoingDamage: (_ctx, dmg) => dmg * (1 + COMBAT.counterBonus),
     onDealDamage: ({ battle, fighter }) => removeEffect(battle, fighter, 'counterReady'),
   },
+});
+
+registerEffect({
+  id: 'interrupted', name: 'Pertrauktas', kind: 'debuff', defaultTurns: 1,
+  describe: () => 'galingas smūgis nepavyks',
+  hooks: {},
+});
+
+registerEffect({
+  id: 'staggered', name: 'Išmuštas', kind: 'debuff', defaultTurns: 2,
+  describe: () => `+${Math.round((COMBAT.staggerMult - 1) * 100)}% gaunamos žalos`,
+  hooks: { modifyIncomingDamage: ({ action }, dmg) => dmg * COMBAT.staggerMult },
 });
 
 registerEffect({

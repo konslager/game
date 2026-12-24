@@ -68,6 +68,7 @@ asfalto-karuna/
 | `missions` | dienos misijos (user, diena, šablonas, progresas, atsiimta) |
 | `player_daily` | dienos limitai (maistas, gėrimai, labdara) |
 | `player_jobs` | pamainos kiekvienoje darbo vietoje (karjera) |
+| `player_fx` | vienkartiniai pranešimai ekrane (scenos, lygis, grobis, naujas rajonas) |
 | `gangs` | žaidėjo gauja: pavadinimas, kovotojai, išlaikymo laikas |
 | `player_territories` | užimti kvartalai: įtvirtinimas, duoklės ir kitos kontratakos laikai |
 | `npc_rel` | NPC pažintis (pasitikėjimas), užduočių grandinės etapas ir progresas, paskutinis pokalbis |
@@ -187,6 +188,17 @@ Po vieną kiekviename Tier; matomi tik atrakintuose rajonuose (Sukimai → „Pl
 
 Heat savaime krenta 1% / 3 min. AP +1 / 3 min (maks. 20). HP +1% / 2 min ne kovoje.
 
+## Siužetas, dienos prizas ir pranešimai (`src/data/story.js`)
+
+- **Kelias į Karūną** – 19 žingsnių per 4 skyrius. Tomo brolis atvyksta į Skersgatvius atgauti garažo iš Karaliaus žmonių.
+  Kiekvienas žingsnis: įžangos scena (dialogas su NPC), vienas tikslas, užuomina, mygtukas „Eiti →“ ir atlygis.
+  Tikslai – tie patys įvykiai kaip misijų (`win_fight`, `hustle_success`, `counter`, `heist`, `territory`, `contract`, `beat:<priešas>`)
+  arba būsena (ginklas, lygis, Tier). Pirmas skyrius veda per visus pagrindus: kova → sukimai → įranga → ketinimų skaitymas → lygis → bosas.
+  Kortelė – žemėlapio viršuje; **Dienoraštis** (`/story`) rodo tik įvykdytus ir dabartinį žingsnį (ateities neatskleidžia).
+- **Dienos prizas**: 7 dienų serija (pinigai × Tier, daiktai, Scrap, AP; 7-ą dieną – ✦ geros kokybės daiktas). Praleidus dieną – iš naujo.
+- **Pranešimai ekrane (FX)**: siužeto scenos, įvykdytas žingsnis su atlygio čipais, naujas lygis, naujas rajonas (su panorama), grobis, dienos prizas.
+  Laikomi `player_fx` ir parodomi kartą per kitą puslapį (be JS – CSS langas su „Tęsti“).
+
 ## Kovos formulės (`src/engine/rules.js`)
 
 - **Žala** = `max(1, (STR × ActionMultiplier + WeaponBonus) − DEF × 0.6) × CritMultiplier`
@@ -195,8 +207,14 @@ Heat savaime krenta 1% / 3 min. AP +1 / 3 min (maks. 20). HP +1% / 2 min ne kovo
 - **Shield**: -65% gaunamos žalos. Jei priešas puolė į skydą – +8 ištvermės ir **Kontrataka** (kitas smūgis +25%).
   Kiekvienas Shield iš eilės -20 p.p. (min 25%), kad nebūtų begalinio „turtle“.
 - **Heal**: 25% MaxHP; **Gydymo nuovargis** – antras iš eilės ×0.5, trečias ×0.25.
-- **Ištvermė**: 100, +10/ėj.; Attack 10, Shield 5, Heal 25.
-- **Iniciatyva**: abu renkasi vienu metu; fazės `guard → attack → recover`; atakos fazėje didesnis AGI smogia pirmas, parkritęs nebesmogia.
+- **Galingas smūgis**: ×1.5 žalos, 25 ištvermės, vykdomas po greito smūgio. Skydas jį sulaiko tik 30% įprasto ir gynėjas **išmuštas** (+25% gaunamos žalos kitą ėjimą, be kontratakos).
+  Jei tame pačiame ėjime gauni greitą smūgį – **pertrauktas**, galingas nepavyksta.
+- **Trikampis**: 👊 Smūgis sužlugdo 💥 Galingą · 💥 Galingas pramuša 🛡 Skydą · 🛡 Skydas atremia 👊 Smūgį. ✚ Gydymą baudžia visi puolimai.
+- **Priešo ketinimas (tell)**: priešas nusprendžia kitą veiksmą iš anksto (tik iš tavo istorijos) ir jį „parodo“.
+  Su tikimybe **Nuojauta** = 65% (bosai 55%) + (tavo AGI − priešo AGI) × 1%, ribose 45–90%, parodo tikrą veiksmą, kitaip – blefuoja.
+  Po ėjimo rodoma „✔ PERSKAITEI!“, „✖ TAVE PERSKAITĖ“ arba „🎭 Blefas!“. Teisingi atsakai skaičiuojami misijoms ir siužetui (`counter`).
+- **Ištvermė**: 100, +10/ėj.; Attack 10, Heavy 25, Shield 5, Heal 25.
+- **Iniciatyva**: abu renkasi vienu metu; fazės `guard → attack → heavy → recover`; toje pačioje fazėje didesnis AGI veikia pirmas, parkritęs nebeveikia.
 - **Anti-stall**: nuo 12 ėjimo „Minios įniršis“ (+10% žalos/ėj., gydymas silpsta); maks. 30 ėjimų.
 
 ## Effect / Buff / Debuff sistema
@@ -219,7 +237,8 @@ Nauji veiksmai – `registerAction({ id, phase, cost, resolve })`.
 ## EnemyAISystem (`src/engine/ai.js`)
 
 Viena klasė visiems priešams (ir net žaidėjo pusei simuliacijose). Elgesį lemia tik profilis
-`{ aggression, caution, healPriority, randomness, memory }` ir kovos būsena.
+`{ aggression, caution, healPriority, randomness, memory, counterSense, tellHonesty }` ir kovos būsena.
+Žaidėjo pusės „skaitantis“ variantas (`readerPolicy`) mato ketinimą ir jo tikslumą, o prognozę atnaujina pagal Bayes taisyklę.
 
 1. **Stebėjimas**: savo/priešininko HP %, ištvermė, efektai (kontrataka, gydymo nuovargis), įvertinta abiejų žala (ta pati formulė kaip variklio), iniciatyva, Heat.
 2. **Žaidėjo prognozė**: paskutinių `memory` ėjimų dažnis (naujesni sveria daugiau) + serijos (kartoja tą patį → tikimybė auga), su pasitikėjimu pagal istorijos ilgį.
@@ -232,32 +251,33 @@ Viena klasė visiems priešams (ir net žaidėjo pusei simuliacijose). Elgesį l
 
 ### Simuliacijos rezultatai (`npm run sim -- 300`)
 
-Žaidėjo pergalių % su tipiniu to Tier build'u. **AI-win** – prieš EnemyAISystem, **Rnd-win** – prieš tą patį priešą su atsitiktiniu sprendėju,
-**Naive** – žaidėjas, kuris beveik visada puola.
+Žaidėjo pergalių % su tipiniu to Tier build'u. **AI-win** – aklas protingas žaidėjas prieš EnemyAISystem, **Rnd-win** – prieš atsitiktinį sprendėją,
+**Naive** – beveik visada puola, **Reader** – žaidėjas, kuris skaito ketinimus (taip žaidžia žmogus ekrane; balansas derintas pagal šį stulpelį).
 
 ```
-Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai  Naive
-  Kiemo Šunėkas               1  T1 build        100%    100%     0%    9.5    100%
-  Laiptinės Petras            1  T1 build         74%     99%     0%   19.1      0%
-  Turgaus Vytas               1  T1 build         67%     94%     0%   21.0      0%
-☠ Geležinis                   1  T1 boss build    39%     94%     0%   21.3      0%
-  Doko Krovikas               2  T2 build         92%     95%     0%   16.1     68%
-  Rūdžių Lapė                 2  T2 build         75%    100%     0%   17.3     45%
-  Konteinerių Brolis          2  T2 build         66%     96%     7%   20.6      0%
-☠ Kapitonas                   2  T2 build         56%     98%     0%   21.9      5%
-  Velvet Apsaugininkas        3  T3 build         87%     99%     0%   20.0      8%
-  Neoninė Kobra               3  T3 build         76%    100%     0%   16.3     62%
-  Kumščių Daktaras            3  T3 build         62%     97%     0%   20.8      0%
-☠ Šešėlis                     3  T3 build         47%     99%     0%   20.0     16%
-  Uosto Titanas               4  T4 build         91%     99%     0%   18.8      9%
-  Sindikato Egzekutorius      4  T4 build         77%    100%     8%   18.4     46%
-☠ Asfalto Karalius            4  T4 build         51%     97%    11%   21.4     12%
+Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai  Naive  Reader
+  Kiemo Šunėkas               1  T1 build        100%    100%     0%    9.2    100%   100%
+  Laiptinės Petras            1  T1 build         79%     95%     0%   19.2      3%    71%
+  Turgaus Vytas               1  T1 build         46%     87%     0%   20.0      0%    59%
+☠ Geležinis                   1  T1 boss build    44%     84%     0%   21.4      1%    32%
+  Doko Krovikas               2  T2 build         88%     93%     0%   13.9     39%    98%
+  Rūdžių Lapė                 2  T2 build         52%     99%     0%   18.0     55%    73%
+  Konteinerių Brolis          2  T2 build         48%     88%    10%   20.6      1%    73%
+☠ Kapitonas                   2  T2 build         37%     95%     0%   21.8      5%    57%
+  Velvet Apsaugininkas        3  T3 build         77%     98%     0%   20.4      6%    87%
+  Neoninė Kobra               3  T3 build         76%     99%     0%   16.5     61%    80%
+  Kumščių Daktaras            3  T3 build         53%     94%     0%   20.2      0%    70%
+☠ Šešėlis                     3  T3 build         54%     98%     0%   19.0     25%    50%
+  Uosto Titanas               4  T4 build         82%     99%     0%   18.4     10%    94%
+  Sindikato Egzekutorius      4  T4 build         75%    100%     4%   16.7     51%    85%
+☠ Asfalto Karalius            4  T4 build         49%     99%    10%   20.5     38%    51%
 ```
 
 ## Testai (`npm test`)
 
 - `effects.test.js` – hook pipeline, naujas efektas be variklio keitimo, stacking/refresh, trukmė, DoT, bruožai.
-- `combat.test.js` – žalos formulė, kritas, Shield -65% + kontrataka, skydo silpnėjimas, Heal 25% / ×0.5, ištvermė, iniciatyva, determinizmas, eskalacija, consumable.
+- `combat.test.js` – žalos formulė, kritas, Shield -65% + kontrataka, skydo silpnėjimas, Heal 25% / ×0.5, ištvermė, iniciatyva, determinizmas, eskalacija, consumable, galingas smūgis (pramuša skydą, pertraukiamas), ketinimai ir jų tikslumas.
+- `story.test.js` – siužeto įvykiai ir atsiėmimas, būsenos tikslai, įžangos scena, dienos prizo serija, FX (lygis, naujas rajonas), „perskaitymo“ skaitiklis.
 - `ai.test.js` – prognozė, gydymasis, pribaigimas, gynyba nuo serijos, „nepulti į sieną“, profilių įtaka, triukšmas, visi priešai su ta pačia sistema.
 - `simulation.test.js` – AI ženkliai stipresnis už atsitiktinį, balanso ribos, AI baudžia „spam“.
 - `game.test.js` – užraktai, kainos/tikimybės, Heat lygiai, pasala, reidas, bankas, salė, modai, lažybos, Velvet serija, baras, Taryba, Nuosava arena, misijos.

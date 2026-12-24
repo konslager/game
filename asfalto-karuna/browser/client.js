@@ -57,7 +57,9 @@ function view(route) {
   const [, a, b] = route.split('/');
   switch (a) {
     case '': case 'map':
-      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId), gang: game.gangBanner(p) });
+      return V.mapPage({ p, map: game.mapView(p), flash, events: game.events(userId), battle: game.activeBattleRow(userId), heist: game.activeHeist(userId), gang: game.gangBanner(p), story: game.storyView(p), daily: game.dailyPrize(p), missions: game.missions(p) });
+    case 'story':
+      return V.storyPage({ p, v: game.storyView(p), flash });
     case 'd': {
       const d = game.mapView(p).find((x) => x.id === b);
       return d ? V.districtPage({ p, d, flash, turf: d.lock ? [] : game.turfOf(p, d.id), work: d.lock ? [] : WORKPLACES.filter((w) => w.district === d.id) }) : notFound(p, 'Tokio rajono nėra');
@@ -171,6 +173,8 @@ function action(route, body) {
     case '/char/stat': return ['/char', { m: game.spendStatPoint(userId, String(body.stat)).msg }];
     case '/char/debug': game.toggleDebug(userId); return ['/char', {}];
     case '/missions/claim': return ['/missions', { m: game.claimMission(userId, String(body.id)).msg }];
+    case '/story/claim': return [body.ret ?? '/map', { m: game.claimStory(userId).msg }];
+    case '/daily/claim': return ['/map', { m: game.claimDaily(userId).msg }];
     case '/battle/act': game.battleAct(userId, String(body.action)); return ['/battle', {}];
     case '/battle/item': game.battleItem(userId, String(body.item)); return ['/battle', {}];
     default: throw new GameError('Nežinomas veiksmas');

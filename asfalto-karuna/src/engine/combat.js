@@ -43,6 +43,7 @@ export function createBattle({ player, enemy, seed, context = {}, meta = {} }) {
     log: [],
     pendingLog: [],
     lastAi: null,
+    intent: null, // iš anksto nuspręstas priešo kito ėjimo veiksmas + rodomas ketinimas (tell)
     itemUsedTurn: -1,
   };
   for (const t of player.traits ?? []) applyEffect(battle, battle.player, t, { turns: null });
@@ -106,8 +107,12 @@ export function resolveTurn(prev, playerActionId, opts = {}) {
   flushPending(battle);
   if (checkEnd(battle)) return finalize(battle, rng);
 
-  // 2) Pasirinkimai
-  const decision = opts.enemyAction ? { action: opts.enemyAction, reason: 'priverstinis', scores: null } : ai.decide(battle, 'enemy', rng);
+  // 2) Pasirinkimai. Priešo sprendimas priimtas ankstesnio ėjimo pabaigoje (planIntent) –
+  //    jis vis tiek nemato žaidėjo dabartinio pasirinkimo, tik istoriją.
+  const planned = battle.intent;
+  battle.intent = null;
+  const decision = opts.enemyAction ? { action: opts.enemyAction, reason: 'priverstinis', scores: null }
+    : planned?.decision ?? ai.decide(battle, 'enemy', rng);
   const choices = { player: playerActionId, enemy: decision.action };
   for (const side of ['player', 'enemy']) {
     const f = battle[side];
@@ -123,6 +128,7 @@ export function resolveTurn(prev, playerActionId, opts = {}) {
     const f = battle[side];
     f.stamina -= staminaCost(battle, f, getAction(choices[side]));
   }
+  battle.choices = choices;
 
   // 3) Fazės: guard → attack → recover. Iniciatyva: didesnis AGI veikia pirmas
   //    (lygu – žaidėjas); parkritęs kovotojas tame ėjime nebeveikia.
@@ -161,10 +167,49 @@ export function resolveTurn(prev, playerActionId, opts = {}) {
     f.stamina = Math.min(f.maxStamina, f.stamina + regen);
   }
   flushPending(battle);
-  battle.lastAi = { turn: battle.turn, ...decision };
-  checkEnd(battle);
+  battle.lastAi = { turn: battle.turn, ...decision, tell: planned?.shown ?? null };
+  battle.choices = null;
+  if (!checkEnd(battle) && opts.plan !== false) planIntent(battle, { ai, rng });
   return finalize(battle, rng);
 }
+
+const TELLS = {
+  attack: { icon: '👊', text: 'kelia kumštį – greitas smūgis' },
+  heavy: { icon: '💥', text: 'įsisuka – ruošia galingą smūgį' },
+  shield: { icon: '🛡', text: 'susigūžia už rankų – dengsis' },
+  heal: { icon: '✚', text: 'atsitraukia atsikvėpti – gydysis' },
+};
+export const tellInfo = (id) => TELLS[id] ?? { icon: '❔', text: 'neaišku' };
+
+/** Ketinimo tikslumas: bazė + AGI skirtumas, ribose. */
+export function tellAccuracy(battle) {
+  const base = battle.enemy.ai?.tellHonesty ?? COMBAT.tellHonesty;
+  const v = base + COMBAT.tellPerAgi * (battle.player.agi - battle.enemy.agi);
+  return Math.round(Math.max(COMBAT.tellMin, Math.min(COMBAT.tellMax, v)) * 100) / 100;
+}
+
+/**
+ * Iš anksto nusprendžia priešo kitą veiksmą ir parenka, ką jis „parodys“.
+ * Su tikimybe accuracy rodomas tikras veiksmas, kitaip – apgaulė (kitas veiksmas).
+ */
+export function planIntent(battle, { ai = defaultAI, rng } = {}) {
+  if (battle.status !== 'active') return battle;
+  const own = !rng;
+  const r = rng ?? createRng(battle.rngState);
+  const decision = ai.decide(battle, 'enemy', r);
+  const accuracy = tellAccuracy(battle);
+  let shown = decision.action;
+  if (r() >= accuracy) {
+    const others = listActions().map((a) => a.id).filter((id) => id !== decision.action);
+    shown = others[Math.floor(r() * others.length)];
+  }
+  battle.intent = { decision, shown, accuracy };
+  if (own) battle.rngState = r.getState();
+  return battle;
+}
+
+/** Ką žaidėjas mato: ketinimas be tikrojo sprendimo. */
+export const visibleIntent = (battle) => (battle.intent ? { shown: battle.intent.shown, accuracy: battle.intent.accuracy, ...tellInfo(battle.intent.shown) } : null);
 
 function finalize(battle, rng) {
   battle.rngState = rng.getState();

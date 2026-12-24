@@ -148,3 +148,12 @@ CREATE TABLE IF NOT EXISTS events (
   text     TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_events_user ON events(user_id, id);
+
+-- Vienkartiniai pranešimai ekrane (lygis, grobis, siužeto scenos, nauji rajonai)
+CREATE TABLE IF NOT EXISTS player_fx (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at       INTEGER NOT NULL,
+  kind     TEXT    NOT NULL,
+  data     TEXT    NOT NULL
+);

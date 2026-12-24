@@ -1,7 +1,7 @@
 // Serverio pusėje generuojamas WAP stiliaus HTML (be kliento JS – greita, veikia bet kur).
 import { breadcrumb, getDistrict, getLocation } from '../data/locations.js';
 import { describeEffects } from '../engine/effects.js';
-import { getAvailableActions } from '../engine/combat.js';
+import { getAvailableActions, visibleIntent, tellInfo } from '../engine/combat.js';
 import { HEAT_LEVELS, TRAIN_STATS } from '../game/economy.js';
 import { itemBonus, sellPrice, scrapValue, qualityOf, UPGRADE } from '../data/items.js';
 
@@ -48,8 +48,104 @@ ${crumbsHtml(crumbs)}
 ${flash?.m ? `<div class="flash">${esc(flash.m)}</div>` : ''}${flash?.e ? `<div class="flash err">${esc(flash.e)}</div>` : ''}
 ${body}
 </div>
+${p?.fx?.length ? fxOverlay(p) : ''}
 ${p ? `<nav class="menu"><div class="row">${MENU.map((m) => `<a href="${m.href}" class="${m.id === active ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${m.icon}</svg>${m.label}</a>`).join('')}</div></nav>` : ''}
 </body></html>`;
+}
+
+// ── Efektai ekrane: scenos, lygis, grobis, nauji rajonai ──
+const CHIP_IC = { cash: '💵', rep: '★', xp: '✦', scrap: '⚙', ap: '⚡', item: '🧴', loot: '', lvl: '', miss: '' };
+export const rewardChips = (chips = []) => `<div class="rchips">${chips.map((c) => `<span class="rc ${esc(c.k)}">${CHIP_IC[c.k] ? `${CHIP_IC[c.k]} ` : ''}${esc(c.t)}</span>`).join('')}</div>`;
+
+function sceneHtml(f) {
+  return `<div class="fx scene"><div class="fxk">${esc(f.chapter ?? '')}</div><div class="fxt">${esc(f.title)}</div>
+    <div class="dlg">${(f.lines ?? []).map((l) => `<div class="say"><span class="who">${l.icon}</span><div><b>${esc(l.who)}</b><p>${esc(l.text)}</p></div></div>`).join('')}</div>
+    ${f.goal ? `<div class="goal">🎯 <b>Tikslas:</b> ${esc(f.goal)}</div>` : ''}</div>`;
+}
+
+function fxOverlay(p) {
+  p.fxSeen?.();
+  const card = (f) => {
+    switch (f.kind) {
+      case 'scene': return sceneHtml(f);
+      case 'story': return `<div class="fx done"><div class="fxk">${esc(f.chapter)}</div><div class="big">✔</div><div class="fxt">„${esc(f.title)}“ įvykdyta</div>${rewardChips(f.chips)}</div>`;
+      case 'levelup': return `<div class="fx lvl"><div class="fxk">Naujas lygis</div><div class="big">${f.level}</div><div class="fxt">LYGIS ${f.level}!</div>
+        <div class="mute">MaxHP ${f.maxHp} · laisvi stato taškai: <b>${f.points}</b></div><a class="btn ghost" href="/char">Paskirstyti taškus →</a></div>`;
+      case 'tier': return `<div class="fx tierfx" style="--d:${theme(f.id).d}">${skyline(f.id)}<div class="fxk">Atsivėrė naujas rajonas</div><div class="fxt">${esc(f.name)}</div>
+        <div class="mute">${esc(f.blurb)}</div><a class="btn" href="/d/${esc(f.id)}">Eiti į rajoną →</a></div>`;
+      case 'loot': { const q = qualityOf(f.quality); return `<div class="fx loot q${f.quality}"><div class="fxk">Grobis</div><div class="big">🎁</div>
+        <div class="fxt" style="color:${q.color}">${esc(f.name)} ${q.mark}</div><div class="mute">${esc(q.name)} · ${f.slot === 'weapon' ? 'ginklas' : 'šarvai'} +${f.bonus}</div><a class="btn ghost" href="/inv">Į inventorių →</a></div>`; }
+      case 'daily': return `<div class="fx done"><div class="fxk">Dienos prizas · ${f.day} diena</div><div class="big">🎁</div><div class="fxt">Serija: ${f.streak} d.</div>${rewardChips(f.chips)}</div>`;
+      default: return '';
+    }
+  };
+  return `<input type="checkbox" id="fxc" class="fxc"><div class="fxwrap"><div class="fxbox">${p.fx.map(card).join('')}
+    <label for="fxc" class="btn fxok">Tęsti</label></div></div>`;
+}
+
+// ── Siužetas ──
+function storyCard(v) {
+  if (!v) return '';
+  if (v.finished) return `<a class="story fin" href="/story"><div class="sk">👑 Kelias į Karūną – baigtas</div><b>Miestas tavo. Dabar jį išlaikyk.</b></a>`;
+  const st = v.step;
+  const action = v.done
+    ? `<form method="post" action="/story/claim"><button class="claim">Atsiimti atlygį</button></form>`
+    : `<a class="btn" href="${st.href}">Eiti →</a>`;
+  return `<div class="story ${v.done ? 'ready' : ''}">
+    <div class="sk"><span>📖 ${esc(v.chapter.name)}</span><a href="/story">Dienoraštis ${v.index + 1}/${v.total} ›</a></div>
+    <div class="stt">${esc(st.title)}</div>
+    <div class="sg">${v.done ? '✔ ' : '🎯 '}${esc(st.goalText)}</div>
+    <div class="sp"><div class="bar story"><i style="width:${Math.round((v.cur / v.target) * 100)}%"></i></div><span>${v.cur}/${v.target}</span></div>
+    ${v.done ? '' : `<div class="sh">💡 ${esc(st.hint)}</div>`}
+    <div class="sf"><div class="sr">Atlygis: ${rewardPreview(st.reward)}</div>${action}</div>
+  </div>`;
+}
+function rewardPreview(r) {
+  const out = [];
+  if (r.cash) out.push(`$${r.cash}`);
+  if (r.rep) out.push(`${r.rep} Rep`);
+  if (r.scrap) out.push(`${r.scrap} Scrap`);
+  if (r.ap) out.push(`${r.ap} AP`);
+  for (const [id, q] of Object.entries(r.items ?? {})) out.push(`${({ tvarstis: 'Tvarstis', energetinis: 'Energetinis', adrenalinas: 'Adrenalinas', nuskausminamieji: 'Nuskausm.' })[id] ?? id} ×${q}`);
+  if (r.drop) out.push('✦ daiktas');
+  return out.map((t) => `<span>${esc(t)}</span>`).join('');
+}
+
+export function storyPage({ p, v, flash }) {
+  let lastCh = null;
+  const past = v.past.map((st) => {
+    const head = st.chapterName !== lastCh ? `<h2>${esc(st.chapterName)}</h2>` : '';
+    lastCh = st.chapterName;
+    return `${head}<details class="jr"><summary>✔ ${esc(st.title)} <span class="mute">· ${esc(st.goalText)}</span></summary>
+      <div class="dlg">${st.scene.map((l) => `<div class="say"><span class="who">${l.icon}</span><div><b>${esc(l.who)}</b><p>${esc(l.text)}</p></div></div>`).join('')}</div></details>`;
+  }).join('');
+  const now = v.finished
+    ? `<h2>Epilogas</h2><div class="fx scene static"><div class="dlg">${v.epilogue.map((l) => `<div class="say"><span class="who">${l.icon}</span><div><b>${esc(l.who)}</b><p>${esc(l.text)}</p></div></div>`).join('')}</div></div>`
+    : `${v.chapter.name !== lastCh ? `<h2>${esc(v.chapter.name)}</h2>` : ''}${storyCard(v)}
+      <div class="fx scene static"><div class="dlg">${v.step.scene.map((l) => `<div class="say"><span class="who">${l.icon}</span><div><b>${esc(l.who)}</b><p>${esc(l.text)}</p></div></div>`).join('')}</div></div>`;
+  const body = `<h1>📖 Kelias į Karūną</h1><div class="mute">Tomo skola, Karaliaus žmonės ir tavo vardas. ${v.index}/${v.total} įvykdyta.</div>${past}${now}`;
+  return layout({ title: 'Dienoraštis', body, p, active: 'map', crumbs: [{ label: 'Miestas', href: '/map' }, { label: 'Dienoraštis', href: '/story' }], flash });
+}
+
+function dailyCard(d) {
+  if (!d) return '';
+  const days = d.prizes.map((pr, i) => {
+    const n = i + 1;
+    const cls = n < d.day || (n === d.day && d.claimed) ? 'got' : n === d.day ? 'now' : '';
+    const label = pr.drop ? '✦' : pr.cash ? `$${pr.cash}` : pr.ap ? `${pr.ap}⚡` : pr.scrap ? `${pr.scrap}⚙` : '🧴';
+    return `<div class="dd ${cls}"><span>${n} d.</span><b>${label}</b></div>`;
+  }).join('');
+  return `<div class="daily"><div class="dh"><b>🎁 Dienos prizas</b><span class="mute">serija ${d.claimed ? d.streak : Math.max(0, d.streak - 1)} d.${d.broken ? ' · serija nutrūko' : ''}</span></div>
+    <div class="days">${days}</div>
+    ${d.claimed ? '<div class="mute dn">✔ Šiandien atsiimta. Grįžk rytoj – 7-ą dieną laukia ✦ daiktas.</div>'
+      : '<form method="post" action="/daily/claim"><button class="claim">Atsiimti šiandienos prizą</button></form>'}</div>`;
+}
+
+function missionsMini(ms) {
+  if (!ms?.length) return '';
+  const ready = ms.filter((m) => !m.claimed && m.progress >= m.tpl.target).length;
+  return `<a class="mmini" href="/missions"><div class="dh"><b>🏆 Dienos misijos</b><span class="${ready ? 'rdy' : 'mute'}">${ready ? `${ready} paruošta atsiimti ›` : 'visos ›'}</span></div>
+    ${ms.map((m) => `<div class="mrow ${m.claimed ? 'ok' : ''}"><span>${m.claimed ? '✔ ' : ''}${esc(m.tpl.name)}</span><span class="mute">${Math.min(m.progress, m.tpl.target)}/${m.tpl.target}</span>${bar(m.progress, m.tpl.target, 'xp')}</div>`).join('')}</a>`;
 }
 
 /** HP regen informacija: kiek laukti iki pilno HP. */
@@ -118,7 +214,7 @@ function locTile(l) {
 }
 const tile = (href, ic, title, sub, color) => `<a class="tile" href="${href}" style="--d:${color}"><span class="ic">${ic}</span><b>${title}</b><span class="mute">${sub}</span></a>`;
 
-export function mapPage({ p, map, flash, events, battle, heist = null, gang = null }) {
+export function mapPage({ p, map, flash, events, battle, heist = null, gang = null, story = null, daily = null, missions = null }) {
   const alerts = [
     p.jailedMs > 0 && `<a class="alert" href="/jail">🚔 Esi areštinėje dar ${Math.ceil(p.jailedMs / 60_000)} min.</a>`,
     battle && '<a class="alert" href="/battle">⚔ Vyksta kova – grįžk į areną</a>',
@@ -134,6 +230,8 @@ export function mapPage({ p, map, flash, events, battle, heist = null, gang = nu
       </div></div>`;
   }).join('');
   const body = `${alerts}
+    ${storyCard(story)}
+    <div class="duo">${dailyCard(daily)}${missionsMini(missions)}</div>
     <h1>Miestas</h1>${hpRegenNote(p)}
     <div class="city">${city}</div>
     <div class="tiles">
@@ -379,7 +477,29 @@ const ACT_ICON = {
   attack: '<path d="M14.5 3.5 20 9l-9.5 9.5-5.5-5.5zM5 13l-2 6 6-2M16 4l4 4"/>',
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z"/>',
   heal: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10zM12 10v5M9.5 12.5h5"/>',
+  heavy: '<path d="M12 2.5 14 8l5.5-1.5L16 11l4 4.5-5.7-.6L13 21l-2.3-5.6L5 17l3-5-4-4.2 5.6.5z"/>',
 };
+const BEATS = { shield: 'attack', attack: 'heavy', heavy: 'shield' };
+
+function readFeedback(battle) {
+  const mine = battle.player.history.at(-1), theirs = battle.enemy.history.at(-1);
+  if (!mine || !theirs || battle.lastAi?.turn !== battle.turn) return '';
+  const out = [];
+  if (BEATS[mine] === theirs) out.push('<span class="rf good">✔ PERSKAITEI!</span>');
+  else if (BEATS[theirs] === mine) out.push('<span class="rf bad">✖ TAVE PERSKAITĖ</span>');
+  const tell = battle.lastAi?.tell;
+  if (tell && tell !== theirs) out.push(`<span class="rf bluff">🎭 Blefas! Rodė ${tellInfo(tell).icon}, darė ${tellInfo(theirs).icon}</span>`);
+  return out.length ? `<div class="rfs">${out.join('')}</div>` : '';
+}
+
+function intentHtml(battle) {
+  const it = visibleIntent(battle);
+  if (!it) return '';
+  const accCls = it.accuracy >= 0.7 ? 'hi' : it.accuracy >= 0.55 ? 'mid' : 'lo';
+  return `<div class="intent i-${esc(it.shown)}"><div class="iic">${it.icon}</div>
+    <div class="itx"><div class="ik">Priešo ketinimas</div><b>${esc(battle.enemy.name)} ${esc(it.text)}</b>
+    <div class="iacc ${accCls}"><span>Nuojauta ${Math.round(it.accuracy * 100)}%</span><i><u style="width:${Math.round(it.accuracy * 100)}%"></u></i></div></div></div>`;
+}
 const actIcon = (id, fb) => ACT_ICON[id] ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ACT_ICON[id]}</svg>` : `<span>${fb}</span>`;
 const initials = (n) => String(n).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
@@ -439,24 +559,26 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
   const modeTxt = { bet: `Statymas $${battle.meta.bet ?? 0}`, velvet: `Velvet serija ${battle.meta.stage}/3`, ambush: 'Pasala – bėgti negalima', boss: 'Boso kova', arena: 'Arena', heist: `Apiplėšimas: ${battle.meta.heistName ?? ''}${battle.meta.alarm ? ' · signalizacija' : ''}`, territory: `Teritorija: ${battle.meta.territoryName ?? ''}` }[battle.meta.mode] ?? '';
   const { dmg, heal } = battle.turn > 1 || battle.log.length ? lastTurnHits(battle) : { dmg: {}, heal: {} };
   const status = { won: ['win', '🏆', 'PERGALĖ'], lost: ['lose', '💀', 'PRALAIMĖJIMAS'], draw: ['draw', '🤝', 'LYGIOSIOS'] }[battle.status];
-  const result = !active ? `<div class="result ${status[0]}"><div class="ric">${status[1]}</div><div class="rtt">${status[2]}</div><div class="rtx">${esc(battle.result ?? '')}</div>
+  const result = !active ? `<div class="result ${status[0]}"><div class="ric">${status[1]}</div><div class="rtt">${status[2]}</div>
+      ${battle.rewards?.length ? rewardChips(battle.rewards) : ''}<div class="rtx">${esc(battle.result ?? '')}</div>
       <div class="ractions">${p.velvet_stage ? '<a class="btn" href="/l/velvet">Kita Velvet kova →</a>' : ''}
       ${battle.meta.mode === 'territory' ? `<a class="btn" href="/t/${esc(battle.meta.territoryId)}">Į teritoriją →</a>` : ''}
       ${battle.meta.mode === 'heist' ? `<a class="btn" href="/h/${esc(battle.meta.heistId)}">${battle.status === 'won' ? 'Tęsti apiplėšimą →' : 'Į apiplėšimo planą'}</a>` : ''}
       ${arena ? `<a class="btn" href="/l/${arena.id}">Atgal į ${esc(arena.name)}</a>` : ''}<a class="btn ghost" href="/map">Žemėlapis</a></div></div>` : '';
   const lastT = battle.log.at(-1)?.t;
-  const recent = active && battle.log.length ? battle.log.filter((l) => l.t === lastT) : [];
+  const recent = battle.log.length ? battle.log.filter((l) => l.t === lastT && l.kind !== 'end') : [];
   const body = `<div class="arena" style="--d:${theme(dist).d}">
       ${skyline(dist)}
       <div class="atop"><span class="pill">Ėjimas ${battle.turn}/30</span>${modeTxt ? `<span class="pill mode ${esc(battle.meta.mode ?? '')}">${esc(modeTxt)}</span>` : ''}</div>
       <div class="vs">${fighterCard(battle.player, 'me', dmg.player, heal.player)}<div class="vsm">VS</div>${fighterCard(battle.enemy, 'foe', dmg.enemy, heal.enemy)}</div>
     </div>
+    ${readFeedback(battle)}
     ${result}
     ${recent.length ? `<div class="recent">${recent.map(logLine).join('')}</div>` : ''}
-    ${active ? `<form method="post" action="/battle/act" class="acts">
-      ${acts.map((a) => `<button name="action" value="${a.id}" class="act ${a.id}" ${a.available ? '' : 'disabled'}><span class="aic">${actIcon(a.id, a.icon)}</span><span class="alb">${a.labelLt}</span><span class="acost">⚡ ${a.staminaCost}</span></button>`).join('')}
+    ${active ? `${intentHtml(battle)}<form method="post" action="/battle/act" class="acts">
+      ${acts.map((a) => `<button name="action" value="${a.id}" class="act ${a.id}" ${a.available ? '' : 'disabled'}><span class="aic">${actIcon(a.id, a.icon)}</span><span class="alb">${a.labelLt}</span><span class="ahint">${esc(a.hint ?? '')}</span><span class="acost">⚡ ${a.staminaCost}</span></button>`).join('')}
     </form>
-    <div class="hint">Abu renkatės vienu metu. <b>Skydas</b>: −65% žalos, jei puola – +8⚡ ir kontrataka +25%. <b>Gydymas</b>: 25% MaxHP, iš eilės ×0.5.</div>
+    <div class="tri"><span>👊 Smūgis</span><i>sužlugdo</i><span>💥 Galingą</span><i>pramuša</i><span>🛡 Skydą</span><i>atremia</i><span>👊 Smūgį</span></div>
     ${consumables.length ? `<h2>Daiktai <small class="mute">1 per ėjimą, neužima ėjimo</small></h2><div class="items">${consumables.map((c) => `<form method="post" action="/battle/item">
       <button class="item" name="item" value="${c.item_id}" ${battle.itemUsedTurn === battle.turn ? 'disabled' : ''}>${esc(c.def.name)}<small>×${c.qty}</small></button></form>`).join('')}</div>` : ''}` : ''}
     <h2>Kovos logas</h2><div class="blog">${logHtml(battle.log) || '<span class="mute">Kova prasideda. Rink veiksmą.</span>'}</div>

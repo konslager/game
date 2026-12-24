@@ -1,6 +1,7 @@
 // Priešai. Visi naudoja tą patį EnemyAISystem – skiriasi tik statai, bruožai (traits) ir AI profilis.
 // ai: { aggression, caution, healPriority, randomness }
-const E = (o) => ({ agi: 5, weaponBonus: 0, traits: [], boss: false, ...o });
+// tellHonesty – kaip dažnai priešas parodo tikrą ketinimą (bosai blefuoja dažniau)
+const E = (o) => ({ agi: 5, weaponBonus: 0, traits: [], boss: false, ...o, ai: { tellHonesty: o.boss ? 0.55 : 0.65, ...o.ai } });
 
 export const ENEMIES = [
   // ── Tier 1: Kiemų narvas ──
@@ -10,24 +11,24 @@ export const ENEMIES = [
       ai: { aggression: 0.5, caution: 0.5, healPriority: 0.5, randomness: 0.25 }, reward: { cash: 50, rep: 18 }, blurb: 'Subalansuotas, skaito tavo ėjimus.' }),
   E({ id: 'vytas', arena: 'kiemu-narvas', tier: 1, name: 'Turgaus Vytas', maxHp: 90, weaponBonus: 8, str: 12, def: 5, agi: 3, traits: ['medic'],
       ai: { aggression: 0.35, caution: 0.75, healPriority: 0.7, randomness: 0.2 }, reward: { cash: 65, rep: 24 }, blurb: 'Atsargus, mėgsta tvarstytis.' }),
-  E({ id: 'gelezinis', arena: 'kiemu-narvas', tier: 1, name: 'Geležinis', maxHp: 140, weaponBonus: 8, str: 11, def: 8, agi: 6, traits: ['ironJaw'], boss: true,
+  E({ id: 'gelezinis', arena: 'kiemu-narvas', tier: 1, name: 'Geležinis', maxHp: 150, weaponBonus: 8, str: 11, def: 8, agi: 6, traits: ['ironJaw'], boss: true,
       ai: { aggression: 0.6, caution: 0.6, healPriority: 0.5, randomness: 0.15 }, reward: { cash: 250, rep: 120 }, blurb: 'RAJONO BOSAS. Įveik – atsivers Dokai.' }),
 
   // ── Tier 2: Klubas „Rūdys“ (odds – lažybų koeficientas) ──
   E({ id: 'krovikas', arena: 'klubas-rudys', tier: 2, name: 'Doko Krovikas', maxHp: 160, weaponBonus: 13, str: 16, def: 9, traits: ['brawler'], odds: 1.6,
       ai: { aggression: 0.75, caution: 0.35, healPriority: 0.3, randomness: 0.3 }, reward: { cash: 90, rep: 35 }, blurb: 'Kumščiai kaip kabliai.' }),
-  E({ id: 'lape', arena: 'klubas-rudys', tier: 2, name: 'Rūdžių Lapė', maxHp: 140, weaponBonus: 11, str: 14, def: 7, agi: 12, traits: ['bleeder'], odds: 1.9,
-      ai: { aggression: 0.7, caution: 0.45, healPriority: 0.4, randomness: 0.3 }, reward: { cash: 100, rep: 40 }, blurb: 'Greita, su peiliuku rankovėje.' }),
-  E({ id: 'brolis', arena: 'klubas-rudys', tier: 2, name: 'Konteinerių Brolis', maxHp: 170, weaponBonus: 10, str: 15, def: 12, traits: ['spiked'], odds: 2.1,
+  E({ id: 'lape', arena: 'klubas-rudys', tier: 2, name: 'Rūdžių Lapė', maxHp: 150, weaponBonus: 11, str: 14, def: 7, agi: 12, traits: ['bleeder'], odds: 1.9,
+      ai: { aggression: 0.7, caution: 0.55, healPriority: 0.4, randomness: 0.3 }, reward: { cash: 100, rep: 40 }, blurb: 'Greita, su peiliuku rankovėje.' }),
+  E({ id: 'brolis', arena: 'klubas-rudys', tier: 2, name: 'Konteinerių Brolis', maxHp: 180, weaponBonus: 10, str: 15, def: 12, traits: ['spiked'], odds: 2.1,
       ai: { aggression: 0.4, caution: 0.75, healPriority: 0.5, randomness: 0.2 }, reward: { cash: 110, rep: 45 }, blurb: 'Spygliuota striukė – mušk atsargiai.' }),
-  E({ id: 'kapitonas', arena: 'klubas-rudys', tier: 2, name: 'Kapitonas', maxHp: 160, weaponBonus: 6, str: 14, def: 14, agi: 9, traits: ['medic', 'lastStand'], boss: true, odds: 2.5,
+  E({ id: 'kapitonas', arena: 'klubas-rudys', tier: 2, name: 'Kapitonas', maxHp: 170, weaponBonus: 6, str: 14, def: 14, agi: 9, traits: ['medic', 'lastStand'], boss: true, odds: 2.5,
       ai: { aggression: 0.6, caution: 0.65, healPriority: 0.6, randomness: 0.15 }, reward: { cash: 600, rep: 250 }, blurb: 'RAJONO BOSAS. Dokų šeimininkas.' }),
 
   // ── Tier 3: VIP Ringas „Velvet“ (series – serijos eilė) ──
-  E({ id: 'velvet-apsauga', arena: 'velvet', tier: 3, series: 1, name: 'Velvet Apsaugininkas', maxHp: 230, weaponBonus: 13, str: 23, def: 16, traits: ['ironJaw'],
+  E({ id: 'velvet-apsauga', arena: 'velvet', tier: 3, series: 1, name: 'Velvet Apsaugininkas', maxHp: 245, weaponBonus: 13, str: 23, def: 16, traits: ['ironJaw'],
       ai: { aggression: 0.45, caution: 0.7, healPriority: 0.45, randomness: 0.2 }, reward: { cash: 180, rep: 50 }, blurb: 'Durys – jo teritorija.' }),
-  E({ id: 'kobra', arena: 'velvet', tier: 3, series: 2, name: 'Neoninė Kobra', maxHp: 190, weaponBonus: 13, str: 23, def: 13, agi: 18, traits: ['bleeder'],
-      ai: { aggression: 0.8, caution: 0.35, healPriority: 0.35, randomness: 0.3 }, reward: { cash: 220, rep: 60 }, blurb: 'Kerta greitai ir giliai.' }),
+  E({ id: 'kobra', arena: 'velvet', tier: 3, series: 2, name: 'Neoninė Kobra', maxHp: 205, weaponBonus: 13, str: 23, def: 13, agi: 18, traits: ['bleeder'],
+      ai: { aggression: 0.8, caution: 0.5, healPriority: 0.35, randomness: 0.3 }, reward: { cash: 220, rep: 60 }, blurb: 'Kerta greitai ir giliai.' }),
   E({ id: 'daktaras', arena: 'velvet', tier: 3, series: 3, name: 'Kumščių Daktaras', maxHp: 260, weaponBonus: 13, str: 25, def: 18, traits: ['medic'],
       ai: { aggression: 0.5, caution: 0.6, healPriority: 0.75, randomness: 0.2 }, reward: { cash: 300, rep: 80 }, blurb: 'Pats save „operuoja“ ringe.' }),
   E({ id: 'seselis', arena: 'velvet', tier: 3, name: 'Šešėlis', maxHp: 230, weaponBonus: 8, str: 20, def: 20, agi: 20, traits: ['bleeder', 'lastStand'], boss: true,

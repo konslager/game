@@ -3,7 +3,17 @@ export const COMBAT = Object.freeze({
   maxTurns: 30,
   maxStamina: 100,
   staminaRegen: 10,
-  cost: { attack: 10, shield: 5, heal: 25 },
+  cost: { attack: 10, heavy: 25, shield: 5, heal: 25 },
+  // Galingas smūgis: ×1.5 žalos; skydas sulaiko tik 30% įprasto; pertrauktas greitu smūgiu – nepavyksta
+  heavyMultiplier: 1.5,
+  heavyPierce: 0.7,
+  interruptMult: 0,
+  staggerMult: 1.25,         // pramuštas skydas: kitą ėjimą gauna +25% žalos
+  // Ketinimai (tell): priešas parodo pasiruošimą; tikslumas = bazė + (žaidėjo AGI − priešo AGI) × 1%
+  tellHonesty: 0.7,
+  tellPerAgi: 0.01,
+  tellMin: 0.45,
+  tellMax: 0.9,
   // Žala = max(1, (STR * ActionMultiplier + WeaponBonus) - DEF * 0.6) * CritMultiplier
   attackMultiplier: 1.0,
   variance: 0.1,             // ActionMultiplier ritinys ±10%

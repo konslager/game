@@ -2,9 +2,9 @@
 // Kiekviena vietovė grąžina "options" – mygtukų sąrašą su kaina (AP/$/Heat/Scrap)
 // ir sėkmės tikimybe. Tas pats sąrašas naudojamas ir UI, ir validacijai: ko nėra
 // sąraše arba kas disabled – to įvykdyti negalima.
-import { createBattle, resolveTurn, useConsumable } from '../engine/combat.js';
+import { createBattle, resolveTurn, useConsumable, planIntent } from '../engine/combat.js';
 import { createRng, randomSeed } from '../engine/rng.js';
-import { smartPolicy } from '../engine/policies.js';
+import { readerPolicy } from '../engine/policies.js';
 import { DISTRICTS, LOCATIONS, getDistrict, getLocation } from '../data/locations.js';
 import { ENEMIES, AMBUSHERS, getEnemy, enemiesAt } from '../data/enemies.js';
 import { activitiesAt } from '../data/activities.js';
@@ -14,6 +14,7 @@ import { RECOVERY, WORKPLACES, CHARITY, SHADOW_LEVELS, getWorkplace } from '../d
 import { NPCS, getNpc, npcAt, PERK_TRUST, TALK_TRUST_CAP, MAX_TRUST, LINE_ORDER } from '../data/npcs.js';
 import { GEAR, CONSUMABLES, UPGRADE, QUALITY, DROPS, getGear, getConsumable, itemBonus, sellPrice, scrapValue, qualityOf, invCapacity } from '../data/items.js';
 import { MISSION_TEMPLATES } from '../data/missions.js';
+import { STORY, EPILOGUE, DAILY_PRIZES, chapterOf } from '../data/story.js';
 import { hashPassword, verifyPassword, validateCredentials } from '../auth.js';
 import { tx } from '../db.js';
 import * as R from './economy.js';
@@ -25,7 +26,10 @@ export class GameError extends Error {}
 const fail = (msg) => { throw new GameError(msg); };
 const fmtMin = (ms) => { const m = Math.ceil(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} val. ${m % 60} min.` : `${m} min.`; };
 const PLAYER_COLS = ['vardas', 'crime', 'crime_at', 'sleep_until', 'slept_at', 'exposed_until', 'hp', 'str', 'def', 'agi', 'vit', 'cash', 'bank', 'rep', 'heat', 'ap', 'scrap', 'trains', 'bosses', 'owns_bar',
-  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'level', 'xp', 'stat_points', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at'];
+  'arena_level', 'arena_collected_at', 'velvet_stage', 'crowned', 'jailed_until', 'arrests', 'level', 'xp', 'stat_points', 'wins', 'losses', 'debug', 'ap_at', 'heat_at', 'hp_at',
+  'story_step', 'story_prog', 'login_day', 'login_streak'];
+// Kas laikoma "perskaitytu" priešu: tavo veiksmas nugali jo veiksmą
+const BEATS = { shield: 'attack', attack: 'heavy', heavy: 'shield' };
 
 export class Game {
   constructor(db, { now = () => Date.now(), rng = null } = {}) {
@@ -47,6 +51,7 @@ export class Game {
       this.db.prepare(`INSERT INTO players (user_id, hp, str, def, agi, vit, cash, ap, ap_at, heat_at, hp_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
         .run(id, R.maxHp(R.START.vit), R.START.str, R.START.def, R.START.agi, R.START.vit, R.START.cash, R.START.ap, t, t, t);
       this.event(Number(id), 'Atvykai į Skersgatvius. Asfaltas karštas, o tu – niekas. Kol kas.');
+      this.pushFx(Number(id), 'scene', this.sceneFx(0));
       return Number(id);
     });
   }
@@ -64,7 +69,19 @@ export class Game {
     const p = { ...row, bosses: JSON.parse(row.bosses) };
     this.applyTime(p);
     if (this.gangTick(p)) this.savePlayer(p);
-    return this.enrich(p);
+    this.enrich(p);
+    if (p.tier > (p.tier_seen ?? 1)) {
+      for (let t = (p.tier_seen ?? 1) + 1; t <= p.tier; t++) {
+        const d = DISTRICTS.find((x) => x.tier === t);
+        this.pushFx(p.user_id, 'tier', { id: d.id, name: d.name, blurb: d.blurb, tier: t });
+        this.event(p.user_id, `🗺 Atsivėrė naujas rajonas: ${d.name}!`);
+      }
+      this.db.prepare('UPDATE players SET tier_seen = ? WHERE user_id = ?').run(p.tier, p.user_id);
+      p.tier_seen = p.tier;
+    }
+    p.fx = this.pendingFx(p.user_id);
+    if (p.fx.length) { const upTo = p.fx.at(-1).id; p.fxSeen = () => this.clearFx(p.user_id, upTo); }
+    return p;
   }
 
   /** Tingus laiko apdorojimas: AP regen, Heat mažėjimas, HP regen. */
@@ -162,7 +179,10 @@ export class Game {
       ups++;
     }
     if (p.level >= R.MAX_LEVEL) p.xp = 0;
-    if (ups) this.event(p.user_id, `⬆ LYGIS ${p.level}! +${ups * R.STAT_POINTS_PER_LEVEL} stato taškai (Veikėjas).`);
+    if (ups) {
+      this.event(p.user_id, `⬆ LYGIS ${p.level}! +${ups * R.STAT_POINTS_PER_LEVEL} stato taškai (Veikėjas).`);
+      this.pushFx(p.user_id, 'levelup', { level: p.level, points: p.stat_points, maxHp: R.maxHp(p.vit) });
+    }
     return ups;
   }
 
@@ -626,9 +646,9 @@ export class Game {
     if (winCache.has(key)) return winCache.get(key);
     let wins = 0;
     for (let i = 0; i < runs; i++) {
-      let b = createBattle({ player: f, enemy, seed: 1000 + i });
+      let b = planIntent(createBattle({ player: f, enemy, seed: 1000 + i }));
       const prng = createRng(77 + i);
-      while (b.status === 'active') b = resolveTurn(b, smartPolicy(b, prng));
+      while (b.status === 'active') b = resolveTurn(b, readerPolicy(b, prng));
       if (b.status === 'won') wins++;
     }
     if (winCache.size > 5000) winCache.clear();
@@ -642,6 +662,7 @@ export class Game {
       player: this.playerFighter(p), enemy, seed: randomSeed(),
       context: { playerHeat: p.heat }, meta: { mode, enemyId: enemy.id, arena: enemy.arena ?? null, ...meta },
     });
+    planIntent(battle);
     const t = this.now();
     this.db.prepare('INSERT INTO battles (user_id, enemy_id, mode, status, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
       .run(p.user_id, enemy.id, mode, 'active', JSON.stringify(battle), t, t);
@@ -653,7 +674,9 @@ export class Game {
       const row = this.activeBattleRow(userId) ?? fail('Aktyvios kovos nėra');
       const battle = resolveTurn(JSON.parse(row.state), action);
       const p = this.getPlayer(userId);
-      if (battle.player.history.at(-1) === 'shield' && battle.enemy.history.at(-1) === 'attack') this.bumpMission(p, 'block', 1);
+      const mine = battle.player.history.at(-1), theirs = battle.enemy.history.at(-1);
+      if (mine === 'shield' && theirs === 'attack') this.bumpMission(p, 'block', 1);
+      if (BEATS[mine] === theirs) this.bumpMission(p, 'counter', 1);
       this.db.prepare('UPDATE battles SET state = ?, status = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(battle), battle.status, this.now(), row.id);
       if (battle.status !== 'active') this.finishBattle(p, battle);
       this.savePlayer(p);
@@ -686,6 +709,8 @@ export class Game {
       const xp = enemy.reward.rep * R.XP_PER_REP;
       const ups = this.gainXp(p, xp);
       lines.push(`+$${enemy.reward.cash}, +${enemy.reward.rep} Rep, +${xp} XP${ups ? ` · ⬆ LYGIS ${p.level}!` : ''}`);
+      battle.rewards = [{ k: 'cash', t: `+$${enemy.reward.cash}` }, { k: 'rep', t: `+${enemy.reward.rep} Rep` }, { k: 'xp', t: `+${xp} XP` }];
+      if (ups) battle.rewards.push({ k: 'lvl', t: `⬆ Lygis ${p.level}` });
       if (mode === 'bet' && battle.meta.bet) {
         const payout = Math.round(battle.meta.bet * battle.meta.odds);
         this.earn(p, payout);
@@ -713,7 +738,7 @@ export class Game {
       this.bumpMission(p, 'win_fight', 1);
       this.bumpMission(p, `beat:${enemy.id}`, 1);
       const drop = this.rollDrop(p, enemy.tier ?? p.tier, enemy.boss ? 'boss' : mode === 'territory' ? 'territory' : 'fight');
-      if (drop) lines.push(drop);
+      if (drop) { lines.push(drop); battle.rewards.push({ k: /pilnas/.test(drop) ? 'miss' : 'loot', t: drop.replace(/^🎁 Radai: /, '🎁 ') }); }
     } else if (battle.status === 'lost') {
       p.losses += 1;
       const loss = Math.floor(p.cash * R.LOSS_CASH_PENALTY);
@@ -987,7 +1012,9 @@ export class Game {
     let r = this.rng(), q = 0;
     for (let i = 0; i < DROPS.quality.length; i++) { if (r < DROPS.quality[i]) { q = i; break; } r -= DROPS.quality[i]; q = i; }
     if (source === 'boss') q = Math.max(q, DROPS.bossMinQuality);
-    return this.addItem(p, g.id, q);
+    const msg = this.addItem(p, g.id, q);
+    if (!/pilnas/.test(msg)) this.pushFx(p.user_id, 'loot', { name: g.name, slot: g.slot, bonus: g.bonus, quality: q });
+    return msg;
   }
 
   upgradeOption(it, cap, group) {
@@ -1582,6 +1609,111 @@ export class Game {
   }
 
   // ════════════════ Misijos ir reitingas ════════════════
+
+  // ════════════════ Efektai ekrane (FX): lygis, grobis, siužetas, rajonai ════════════════
+  pushFx(userId, kind, data) {
+    this.db.prepare('INSERT INTO player_fx (user_id, at, kind, data) VALUES (?, ?, ?, ?)').run(userId, this.now(), kind, JSON.stringify(data));
+  }
+  pendingFx(userId) {
+    return this.db.prepare('SELECT * FROM player_fx WHERE user_id = ? ORDER BY id LIMIT 6').all(userId).map((r) => ({ id: r.id, kind: r.kind, ...JSON.parse(r.data) }));
+  }
+  clearFx(userId, upTo) {
+    this.db.prepare('DELETE FROM player_fx WHERE user_id = ? AND id <= ?').run(userId, upTo);
+  }
+
+  /** Atlygis: { cash, rep, xp, scrap, ap, items:{id:qty}, drop:tier } → p pakeičiamas, grąžinami „čipai“ UI. */
+  grantReward(p, r) {
+    const chips = [];
+    if (r.cash) { this.earn(p, r.cash); chips.push({ k: 'cash', t: `+$${r.cash}` }); }
+    if (r.rep) { p.rep += r.rep; chips.push({ k: 'rep', t: `+${r.rep} Rep` }); }
+    const xp = (r.xp ?? 0) + (r.rep ?? 0) * R.XP_PER_REP;
+    if (xp) { this.gainXp(p, xp); chips.push({ k: 'xp', t: `+${xp} XP` }); }
+    if (r.scrap) { p.scrap += r.scrap; chips.push({ k: 'scrap', t: `+${r.scrap} Scrap` }); }
+    if (r.ap) { p.ap = Math.min(R.AP_MAX, p.ap + r.ap); chips.push({ k: 'ap', t: `+${r.ap} AP` }); }
+    for (const [id, qty] of Object.entries(r.items ?? {})) {
+      this.db.prepare('INSERT INTO consumables (user_id, item_id, qty) VALUES (?, ?, ?) ON CONFLICT(user_id, item_id) DO UPDATE SET qty = qty + ?').run(p.user_id, id, qty, qty);
+      chips.push({ k: 'item', t: `${getConsumable(id).name} ×${qty}` });
+    }
+    if (r.drop) {
+      const pool = GEAR.filter((g) => g.tier === p.tier);
+      const g = pool[Math.floor(this.rng() * pool.length)] ?? pool[0];
+      const q = 1 + (this.rng() < 0.25 ? 1 : 0);
+      const msg = this.addItem(p, g.id, q);
+      chips.push({ k: /pilnas/.test(msg) ? 'miss' : 'loot', t: msg.replace(/^🎁 Radai: /, '🎁 ') });
+    }
+    return chips;
+  }
+
+  // ════════════════ Siužetas „Kelias į Karūną“ ════════════════
+  sceneFx(i) {
+    const st = STORY[i];
+    if (!st) return { title: 'Epilogas', chapter: 'Karūna', lines: EPILOGUE, goal: null };
+    return { title: st.title, chapter: chapterOf(st.chapter).name, lines: st.scene, goal: st.goalText, href: st.href };
+  }
+  storyProgress(p, st) {
+    const g = st.goal;
+    if (g.type === 'count') return Math.min(g.target, p.story_prog);
+    if (g.stat === 'weapon') return p.weapon ? 1 : 0;
+    if (g.stat === 'level') return Math.min(g.target, p.level);
+    if (g.stat === 'tier') return Math.min(g.target, p.tier);
+    return 0;
+  }
+  storyView(p) {
+    const i = p.story_step ?? 0;
+    const st = STORY[i];
+    const past = STORY.slice(0, i).map((x) => ({ ...x, chapterName: chapterOf(x.chapter).name }));
+    if (!st) return { finished: true, past, epilogue: EPILOGUE, total: STORY.length, index: i };
+    const cur = this.storyProgress(p, st);
+    return { finished: false, step: st, index: i, total: STORY.length, chapter: chapterOf(st.chapter), cur, target: st.goal.target, done: cur >= st.goal.target, past };
+  }
+  bumpStory(p, kind, amount) {
+    const st = STORY[p.story_step ?? 0];
+    if (!st || st.goal.type !== 'count' || st.goal.event !== kind) return;
+    p.story_prog = Math.min(st.goal.target, (p.story_prog ?? 0) + amount);
+    this.db.prepare('UPDATE players SET story_prog = ? WHERE user_id = ?').run(p.story_prog, p.user_id);
+  }
+  claimStory(userId) {
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const v = this.storyView(p);
+      if (v.finished) fail('Siužetas jau baigtas');
+      if (!v.done) fail(`Dar neįvykdyta: ${v.step.goalText} (${v.cur}/${v.target})`);
+      const chips = this.grantReward(p, v.step.reward);
+      p.story_step = v.index + 1;
+      p.story_prog = 0;
+      this.savePlayer(p);
+      this.event(userId, `📖 „${v.step.title}“ įvykdyta.`);
+      this.pushFx(userId, 'story', { title: v.step.title, chapter: v.chapter.name, chips });
+      this.pushFx(userId, 'scene', this.sceneFx(p.story_step));
+      return { msg: `„${v.step.title}“ įvykdyta!` };
+    });
+  }
+
+  // ════════════════ Dienos prizas (prisijungimo serija) ════════════════
+  dayNo() { return Math.floor(this.now() / 86_400_000); }
+  dailyPrize(p) {
+    const today = this.dayNo();
+    const claimed = p.login_day === today;
+    const keeps = p.login_day === today - 1;
+    const streak = claimed ? p.login_streak : keeps ? p.login_streak + 1 : 1;
+    const day = ((streak - 1) % DAILY_PRIZES.length) + 1;
+    const scale = (r) => ({ ...r, cash: r.cash ? r.cash * p.tier : 0, scrap: r.scrap ? r.scrap * p.tier : 0 });
+    return { claimed, streak, day, prizes: DAILY_PRIZES.map(scale), broken: !claimed && !keeps && p.login_day > 0 && p.login_streak > 1 };
+  }
+  claimDaily(userId) {
+    return tx(this.db, () => {
+      const p = this.getPlayer(userId);
+      const d = this.dailyPrize(p);
+      if (d.claimed) fail('Šiandienos prizą jau atsiėmei – grįžk rytoj');
+      const chips = this.grantReward(p, d.prizes[d.day - 1]);
+      p.login_day = this.dayNo();
+      p.login_streak = d.streak;
+      this.savePlayer(p);
+      this.pushFx(userId, 'daily', { day: d.day, streak: d.streak, chips });
+      return { msg: `Dienos prizas (${d.day} d.) atsiimtas` };
+    });
+  }
+
   day() { return new Date(this.now()).toISOString().slice(0, 10); }
 
   missions(p) {
@@ -1599,6 +1731,7 @@ export class Game {
 
   bumpMission(p, kind, amount) {
     this.bumpNpc(p, kind, amount);
+    this.bumpStory(p, kind, amount);
     const day = this.day();
     for (const tpl of MISSION_TEMPLATES.filter((m) => m.kind === kind)) {
       this.db.prepare('UPDATE missions SET progress = MIN(?, progress + ?) WHERE user_id = ? AND day = ? AND template_id = ? AND claimed = 0')

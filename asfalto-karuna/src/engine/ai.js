@@ -15,14 +15,16 @@ export const DEFAULT_PROFILE = Object.freeze({
   healPriority: 0.5, // kaip anksti ir noriai gydosi
   randomness: 0.25,  // triukšmo amplitudė (balų vienetais)
   memory: 5,         // kiek paskutinių žaidėjo ėjimų analizuoja
+  counterSense: 0.5, // kiek vertina kito ėjimo pasekmes (kontrataka, išmušimas)
 });
 
-const PRIOR = { attack: 0.6, shield: 0.25, heal: 0.15 };
+const PRIOR = { attack: 0.5, heavy: 0.14, shield: 0.23, heal: 0.13 };
+const ACTS = ['attack', 'heavy', 'shield', 'heal'];
 
 /** Žaidėjo kito ėjimo prognozė iš istorijos (recency-weighted) + serijos. */
 export function predictOpponent(history, memory = 5) {
   const recent = history.slice(-memory);
-  const counts = { attack: 0, shield: 0, heal: 0 };
+  const counts = { attack: 0, heavy: 0, shield: 0, heal: 0 };
   let total = 0;
   recent.forEach((a, i) => {
     const w = 0.65 ** (recent.length - 1 - i);
@@ -35,7 +37,7 @@ export function predictOpponent(history, memory = 5) {
   const last = recent.at(-1);
   for (let i = recent.length - 1; i >= 0 && recent[i] === last; i--) streak++;
   if (last && streak >= 2) p[last] += 0.12 * (streak - 1);
-  const sum = p.attack + p.shield + p.heal;
+  const sum = ACTS.reduce((s, k) => s + p[k], 0);
   for (const k of Object.keys(p)) p[k] /= sum;
   // confidence: kiek pasitikim istorija (0 – tik prioras)
   const confidence = Math.min(1, recent.length / 3);
@@ -48,13 +50,22 @@ export class EnemyAISystem {
   }
 
   /** Surenka sprendimui reikalingus požymius (features). */
-  observe(battle, selfKey) {
+  observe(battle, selfKey, { read = null } = {}) {
     const self = battle[selfKey];
     const opp = battle[selfKey === 'enemy' ? 'player' : 'enemy'];
     const profile = { ...DEFAULT_PROFILE, ...(self.ai ?? {}) };
     const prediction = predictOpponent(opp.history, profile.memory);
+    if (read) {
+      // Matomas priešo ketinimas (Bayes): rodomas tikras su tikimybe accuracy, kitaip – bet kuris kitas
+      const lie = (1 - read.accuracy) / (ACTS.length - 1);
+      let z = 0;
+      for (const k of ACTS) { prediction.p[k] *= k === read.shown ? read.accuracy : lie; z += prediction.p[k]; }
+      for (const k of ACTS) prediction.p[k] /= z || 1;
+    }
     const myHit = computeDamage(battle, self, opp, null, { estimate: true }).amount;
     const oppHit = computeDamage(battle, opp, self, null, { estimate: true }).amount;
+    const myHeavy = computeDamage(battle, self, opp, null, { estimate: true, action: 'heavy', power: COMBAT.heavyMultiplier }).amount;
+    const oppHeavy = computeDamage(battle, opp, self, null, { estimate: true, action: 'heavy', power: COMBAT.heavyMultiplier }).amount;
     const healAmt = computeHeal(battle, self);
     const fatigue = getEffect(self, 'healFatigue')?.stacks ?? 0;
     return {
@@ -62,7 +73,7 @@ export class EnemyAISystem {
       selfHp: self.hp / self.maxHp,
       oppHp: opp.hp / opp.maxHp,
       selfStamina: self.stamina / self.maxStamina,
-      myHit, oppHit, healAmt, fatigue,
+      myHit, oppHit, myHeavy, oppHeavy, healAmt, fatigue,
       canKill: myHit >= opp.hp,
       inDanger: oppHit * 1.15 >= self.hp,
       counterReady: !!getEffect(self, 'counterReady'),
@@ -84,7 +95,7 @@ export class EnemyAISystem {
   score(obs) {
     const { profile: pr, prediction: { p, streak } } = obs;
     const { self, opp } = obs;
-    const terms = { attack: [], shield: [], heal: [] };
+    const terms = { attack: [], heavy: [], shield: [], heal: [] };
     const add = (a, key, label, value) => { if (value && Number.isFinite(value)) terms[a].push({ key, label, value }); };
 
     const myGuard = Math.max(COMBAT.guardMinReduction, COMBAT.guardReduction - COMBAT.guardFatiguePerStreak * (obs.ownStreak.action === 'shield' ? obs.ownStreak.count : 0));
@@ -93,16 +104,23 @@ export class EnemyAISystem {
     const wTake = 0.6 + 1.6 * pr.caution * (1 + 1.5 * (1 - obs.selfHp));
     const wHeal = 0.4 + 1.6 * pr.healPriority * (1 + 1.5 * (1 - obs.selfHp));
     const S = 10; // mastelis: HP dalys → balų vienetai
+    // x veiksmo žala prieš y veiksmą (q – greito smūgio žala, h – galingo, g – y skydo stiprumas)
+    const hitBy = (x, y, q, h, g) => (x === 'attack' ? q * (y === 'shield' ? 1 - g : 1)
+      : x === 'heavy' ? h * (y === 'shield' ? 1 - g * (1 - COMBAT.heavyPierce) : y === 'attack' ? COMBAT.interruptMult : 1) : 0);
+    const phaseOf = { attack: 1, heavy: 2 };
 
-    for (const a of ['attack', 'shield', 'heal']) {
+    for (const a of ACTS) {
       let deal = 0, take = 0, heal = 0, kill = 0, death = 0;
-      for (const b of ['attack', 'shield', 'heal']) {
+      for (const b of ACTS) {
         const pb = p[b];
-        let dealt = a === 'attack' ? obs.myHit * (b === 'shield' ? 1 - oppGuard : 1) : 0;
-        let taken = b === 'attack' ? obs.oppHit * (a === 'shield' ? 1 - myGuard : 1) : 0;
-        if (a === 'attack' && b === 'attack') {
-          if (obs.oppFirst && taken >= self.hp) dealt = 0;        // parkris nespėjęs smogti
-          else if (!obs.oppFirst && dealt >= opp.hp) taken = 0;   // pribaigs pirmas
+        if (!pb) continue;
+        let dealt = hitBy(a, b, obs.myHit, obs.myHeavy, oppGuard);
+        let taken = hitBy(b, a, obs.oppHit, obs.oppHeavy, myGuard);
+        if (dealt && taken) {
+          // kas pirmas: ankstesnė fazė, ta pati fazė – iniciatyva
+          const meFirst = phaseOf[a] < phaseOf[b] || (phaseOf[a] === phaseOf[b] && !obs.oppFirst);
+          if (meFirst && dealt >= opp.hp) taken = 0;
+          else if (!meFirst && taken >= self.hp) dealt = 0;
         }
         const oppHeal = b === 'heal' ? Math.min(opp.maxHp - opp.hp, opp.maxHp * COMBAT.healRatio) : 0;
         const dies = taken >= self.hp;
@@ -111,19 +129,24 @@ export class EnemyAISystem {
         if (a === 'heal' && !dies) heal += pb * obs.healAmt / self.maxHp;
         if (dealt >= opp.hp) kill += pb;
         if (dies) death += pb;
-        if (a === 'attack' && b === 'heal') deal += pb * Math.min(dealt, oppHeal) / opp.maxHp * 0.3; // smūgis į gydymąsi
+        if (dealt && b === 'heal') deal += pb * Math.min(dealt, oppHeal) / opp.maxHp * 0.3; // smūgis į gydymąsi
       }
-      add(a, 'deal', `numatoma žala (~${Math.round(obs.myHit)})`, S * wDeal * deal);
+      add(a, 'deal', `numatoma žala (~${Math.round(a === 'heavy' ? obs.myHeavy : obs.myHit)})`, S * wDeal * deal);
       add(a, 'take', 'numatoma gaunama žala', -S * wTake * take);
       add(a, 'heal', `atgaus ~${obs.healAmt} HP`, S * wHeal * heal);
       add(a, 'kill', 'gali pribaigti', 6 * kill);
       add(a, 'death', 'rizika parkristi', -6 * (0.5 + pr.caution) * death);
     }
 
+    // Kito ėjimo pasekmės: skydas prieš smūgį → kontrataka + ištvermė; galingas į skydą → priešas išmuštas
+    add('shield', 'counterNext', 'atremti ir kontratakuoti', (pr.counterSense ?? 0.5) * S * wDeal * p.attack * (obs.myHit * COMBAT.counterBonus + 4) / opp.maxHp);
+    add('heavy', 'staggerNext', 'pramušti skydą', S * wDeal * p.shield * obs.myHit * (COMBAT.staggerMult - 1) / opp.maxHp);
+
     // Taktiniai termai (skaitomi iš istorijos / serijų / būsenos)
     if (streak?.action === 'attack' && streak.count >= 2) add('shield', 'attackStreak', `žaidėjas puola ${streak.count}x iš eilės`, 0.35 * pr.caution * Math.min(4, streak.count - 1));
     if (streak?.action === 'shield' && streak.count >= 2) add('heal', 'turtleWindow', 'žaidėjas užsidaręs – laikas gydytis', 0.5 * pr.healPriority * (1 - obs.selfHp) * 2);
     if (p.shield > 0.45) add('attack', 'readShield', 'žaidėjas dažnai dengiasi', -0.6);
+    if (p.shield > 0.4) add('heavy', 'pierce', 'priešas dengsis – pramušti skydą', 0.4 * pr.aggression);
     if (obs.counterReady) add('attack', 'counter', 'kontratakos bonusas', 0.4);
     if (obs.selfHp > 0.85) add('heal', 'fullHp', 'HP beveik pilnas', -2.0);
     const reserve = self.stamina - COMBAT.cost.attack < COMBAT.cost.heal;
@@ -137,8 +160,8 @@ export class EnemyAISystem {
     return terms;
   }
 
-  decide(battle, selfKey = 'enemy', rng = Math.random) {
-    const obs = this.observe(battle, selfKey);
+  decide(battle, selfKey = 'enemy', rng = Math.random, opts = {}) {
+    const obs = this.observe(battle, selfKey, opts);
     const terms = this.score(obs);
     const scores = {};
     for (const a of listActions()) {

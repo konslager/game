@@ -2,11 +2,11 @@
 // Lygina tą patį priešą su EnemyAISystem ir su atsitiktiniu sprendėju.
 //   npm run sim            – lentelė
 //   npm run sim -- 2000    – daugiau kovų
-import { createBattle, resolveTurn } from '../src/engine/combat.js';
+import { createBattle, resolveTurn, planIntent } from '../src/engine/combat.js';
 import { createRng } from '../src/engine/rng.js';
 import { ENEMIES } from '../src/data/enemies.js';
-import { smartPolicy, naivePolicy } from '../src/engine/policies.js';
-export { smartPolicy };
+import { smartPolicy, naivePolicy, readerPolicy } from '../src/engine/policies.js';
+export { smartPolicy, readerPolicy };
 
 export const REFERENCE_BUILDS = {
   1: { name: 'T1 build', maxHp: 120, str: 11, def: 6, agi: 5, weaponBonus: 3 },          // kastetas
@@ -20,7 +20,7 @@ export const buildFor = (enemy) => REFERENCE_BUILDS[enemy.tier === 1 && enemy.bo
 const randomDecider = (seed) => {
   const rng = createRng(seed ^ 0x9e3779b9);
   return { decide: (b) => {
-    const opts = ['attack', 'shield', 'heal'].filter((a) => b.enemy.stamina >= { attack: 10, shield: 5, heal: 20 }[a]);
+    const opts = ['attack', 'heavy', 'shield', 'heal'].filter((a) => b.enemy.stamina >= { attack: 10, heavy: 25, shield: 5, heal: 25 }[a]);
     return { action: opts[Math.floor(rng() * opts.length)], reason: 'random' };
   } };
 };
@@ -30,6 +30,7 @@ export function simulate(enemy, { runs = 500, ai = 'smart', player = buildFor(en
   for (let i = 0; i < runs; i++) {
     let b = createBattle({ player, enemy, seed: 7919 * (i + 1) });
     const opts = ai === 'random' ? { ai: randomDecider(i) } : {};
+    planIntent(b, opts.ai ? { ai: opts.ai } : {});
     const prng = createRng(104729 * (i + 1));
     while (b.status === 'active') b = resolveTurn(b, policy(b, prng), opts);
     if (b.status === 'draw') b.player.hp <= 0 ? dko++ : timeouts++;
@@ -43,11 +44,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const runs = Number(process.argv[2] ?? 500);
   const pc = (v) => `${(v * 100).toFixed(0)}%`.padStart(5);
   console.log(`Žaidėjo laimėjimai (protingas žaidėjas). AI-win: prieš EnemyAISystem, Rnd-win: prieš atsitiktinį priešą, Naive: žaidėjas 'visada pulk'`);
-  console.log(`Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai  Naive`);
+  console.log(`Priešas                    Tier  Build          AI-win  Rnd-win  Draw  Ėjimai  Naive  Reader`);
   for (const e of ENEMIES) {
     const smart = simulate(e, { runs, policy: smartPolicy });
     const rnd = simulate(e, { runs, ai: 'random', policy: smartPolicy });
     const naive = simulate(e, { runs });
-    console.log(`${(e.boss ? '☠ ' : '  ') + e.name.padEnd(25)}${String(e.tier).padStart(4)}  ${buildFor(e).name.padEnd(14)} ${pc(smart.winRate)}   ${pc(rnd.winRate)}  ${pc(smart.drawRate)}  ${smart.avgTurns.toFixed(1).padStart(5)}   ${pc(naive.winRate)}`);
+    const reader = simulate(e, { runs, policy: readerPolicy });
+    console.log(`${(e.boss ? '☠ ' : '  ') + e.name.padEnd(25)}${String(e.tier).padStart(4)}  ${buildFor(e).name.padEnd(14)} ${pc(smart.winRate)}   ${pc(rnd.winRate)}  ${pc(smart.drawRate)}  ${smart.avgTurns.toFixed(1).padStart(5)}   ${pc(naive.winRate)}  ${pc(reader.winRate)}`);
   }
 }

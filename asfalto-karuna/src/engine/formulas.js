@@ -7,10 +7,10 @@ import { runHook, emit } from './effects.js';
  * po to gynėjo efektai (Skydas -65%, bruožai...).
  * estimate=true: be ritinio ir krito, be šalutinių efektų (AI vertinimui).
  */
-export function computeDamage(battle, attacker, defender, rng, { estimate = false } = {}) {
+export function computeDamage(battle, attacker, defender, rng, { estimate = false, action = 'attack', power = 1 } = {}) {
   const roll = estimate ? 1 : 1 - COMBAT.variance + rng() * 2 * COMBAT.variance;
   const actionMultiplier = COMBAT.attackMultiplier * roll;
-  let raw = attacker.str * actionMultiplier + attacker.weaponBonus;
+  let raw = (attacker.str * actionMultiplier + attacker.weaponBonus) * power;
   raw = runHook(battle, attacker, 'modifyOutgoingDamage', raw, { target: defender, estimate });
   let dmg = Math.max(1, raw - defender.def * COMBAT.defFactor);
   let crit = false;
@@ -19,14 +19,14 @@ export function computeDamage(battle, attacker, defender, rng, { estimate = fals
     crit = rng() < p;
     if (crit) dmg *= COMBAT.critMultiplier;
   }
-  dmg = runHook(battle, defender, 'modifyIncomingDamage', dmg, { attacker, estimate });
+  dmg = runHook(battle, defender, 'modifyIncomingDamage', dmg, { attacker, estimate, action });
   return { amount: Math.max(1, Math.round(dmg)), crit };
 }
 
-export function dealDamage(battle, attacker, target, amount, rng) {
+export function dealDamage(battle, attacker, target, amount, rng, action = 'attack') {
   target.hp -= amount;
-  emit(battle, attacker, 'onDealDamage', { target, amount, rng });
-  emit(battle, target, 'onDamageTaken', { attacker, amount, rng });
+  emit(battle, attacker, 'onDealDamage', { target, amount, rng, action });
+  emit(battle, target, 'onDamageTaken', { attacker, amount, rng, action });
 }
 
 export function computeHeal(battle, fighter) {

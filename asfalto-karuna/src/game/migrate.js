@@ -11,6 +11,11 @@ const PLAYER_COLUMNS = {
   sleep_until: 'INTEGER NOT NULL DEFAULT 0',
   slept_at: 'INTEGER NOT NULL DEFAULT 0',
   exposed_until: 'INTEGER NOT NULL DEFAULT 0', // skandalas: iki kada
+  story_step: 'INTEGER NOT NULL DEFAULT 0',    // siužeto žingsnis (STORY indeksas)
+  story_prog: 'INTEGER NOT NULL DEFAULT 0',    // dabartinio žingsnio progresas
+  login_day: 'INTEGER NOT NULL DEFAULT 0',     // paskutinė diena, kai atsiimtas dienos prizas
+  login_streak: 'INTEGER NOT NULL DEFAULT 0',
+  tier_seen: 'INTEGER NOT NULL DEFAULT 1',     // aukščiausias Tier, apie kurį jau parodytas pranešimas
 };
 
 const INVENTORY_COLUMNS = {
@@ -19,6 +24,8 @@ const INVENTORY_COLUMNS = {
 };
 
 export function migrate(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS player_fx (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)`);
   const inv = new Set(db.prepare('PRAGMA table_info(inventory)').all().map((c) => c.name));
   for (const [col, def] of Object.entries(INVENTORY_COLUMNS)) {
     if (!inv.has(col)) db.exec(`ALTER TABLE inventory ADD COLUMN ${col} ${def}`);
