@@ -6,6 +6,7 @@ import { Game } from '../src/game/game.js';
 import { STORY, DAILY_PRIZES } from '../src/data/story.js';
 import { getConsumable } from '../src/data/items.js';
 import { getLocation } from '../src/data/locations.js';
+import { getEnemy } from '../src/data/enemies.js';
 import * as V from '../src/web/views.js';
 
 const DAY = 86_400_000;
@@ -111,4 +112,27 @@ test('kova: teisingas atsakas į priešo veiksmą skaičiuojamas kaip „perskai
   }
   assert.ok(counters >= 3);
   assert.equal(game.storyView(game.getPlayer(id)).cur, Math.min(4, counters));
+});
+
+test('po kovos: „Dar kartą“ ir laimėjus „Kitas priešas“ – ta pati patikra (AP, HP)', () => {
+  const { game, id, set } = setup();
+  const p = set({ hp: 110, ap: 20 });
+  game.startBattle(p, getEnemy('sunekas'), 'arena', {});
+  const row = game.activeBattleRow(id);
+  const b = JSON.parse(row.state);
+  b.status = 'won';
+  game.db.prepare("UPDATE battles SET status = 'won', state = ? WHERE id = ?").run(JSON.stringify(b), row.id);
+  const next = game.nextFights(game.getPlayer(id), b);
+  assert.deepEqual(next.map((o) => o.key), ['fight:sunekas', 'fight:petras']);
+  assert.ok(next.every((o) => !o.disabled));
+  const r = game.perform(id, 'kiemu-narvas', next[1].key);
+  assert.equal(r.redirect, '/battle');
+  assert.equal(JSON.parse(game.activeBattleRow(id).state).meta.enemyId, 'petras');
+  // mažai HP – mygtukai išjungti su priežastimi
+  const low = { ...b, meta: { ...b.meta, enemyId: 'petras' }, status: 'lost' };
+  game.db.prepare("UPDATE battles SET status = 'lost' WHERE user_id = ?").run(id);
+  set({ hp: 5 });
+  const n2 = game.nextFights(game.getPlayer(id), low);
+  assert.deepEqual(n2.map((o) => o.key), ['fight:petras'], 'pralaimėjus – tik „Dar kartą“');
+  assert.match(n2[0].reason, /HP/);
 });

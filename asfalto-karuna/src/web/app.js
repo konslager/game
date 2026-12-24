@@ -212,7 +212,7 @@ export function createApp(game) {
     const row = game.activeBattleRow(p.user_id) ?? game.lastBattleRow(p.user_id);
     if (!row) return back(res, '/fights', { e: 'Kovos nėra – išsirink priešą.' });
     const battle = JSON.parse(row.state);
-    res.send(V.battlePage({ p, battle, consumables: game.consumablesOf(p.user_id), flash: req.flash, debug: !!p.debug }));
+    res.send(V.battlePage({ p, battle, consumables: game.consumablesOf(p.user_id), flash: req.flash, debug: !!p.debug, next: game.nextFights(p, battle) }));
   });
   app.post('/battle/act', auth, act((req, res) => { game.battleAct(req.user.id, String(req.body.action)); back(res, '/battle'); }));
   app.post('/battle/item', auth, act((req, res) => { game.battleItem(req.user.id, String(req.body.item)); back(res, '/battle'); }));

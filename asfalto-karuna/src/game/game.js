@@ -321,6 +321,32 @@ export class Game {
     };
   }
 
+  /** Po kovos: „Dar kartą“ (tas pats priešas) ir „Kitas priešas“ (laimėjus) – tos pačios arenos mygtukai su ta pačia patikra. */
+  nextFights(p, battle) {
+    if (battle.status === 'active') return [];
+    const loc = getLocation(battle.meta.arena ?? '');
+    if (!loc || !['arena', 'betArena', 'survivalArena', 'championArena'].includes(loc.type)) return [];
+    if (['heist', 'territory', 'ambush'].includes(battle.meta.mode)) return [];
+    const opts = this.options(p, loc).filter((o) => o.fight);
+    const enemyOf = (o) => getEnemy(o.key.split(':')[1]);
+    const tag = (o, kind, title) => (o ? { ...o, kind, title, enemy: enemyOf(o) ?? null, loc: loc.id } : null);
+    if (loc.type === 'survivalArena') {
+      const cont = opts.find((o) => o.key.endsWith(':cont'));
+      if (cont) return [tag(cont, 'next', `Kita serijos kova (${p.velvet_stage}/3)`)];
+      const series = opts.find((o) => o.key === 'series');
+      return series && battle.meta.mode === 'velvet' ? [{ ...series, kind: 'again', title: 'Nauja serija', enemy: null, loc: loc.id }] : [];
+    }
+    const sfx = loc.type === 'betArena' ? `:${battle.meta.bet ?? 0}` : '';
+    const pick = (eid) => opts.find((o) => o.key === `fight:${eid}${sfx}`) ?? (sfx ? opts.find((o) => o.key === `fight:${eid}:0`) : null);
+    const out = [tag(pick(battle.meta.enemyId), 'again', 'Dar kartą')];
+    if (battle.status === 'won') {
+      const list = enemiesAt(loc.id).filter((e) => !e.series);
+      const nxt = list[list.findIndex((e) => e.id === battle.meta.enemyId) + 1];
+      if (nxt && (!nxt.boss || !p.bosses.includes(nxt.id))) out.push(tag(pick(nxt.id), 'next', nxt.boss ? 'Iššūkis bosui' : 'Kitas priešas'));
+    }
+    return out.filter(Boolean);
+  }
+
   opts_arena(p, loc) {
     return enemiesAt(loc.id).map((e) => this.fightOption(p, loc, e));
   }

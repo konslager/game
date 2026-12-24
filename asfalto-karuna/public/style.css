@@ -338,3 +338,17 @@ button.claim{background:linear-gradient(180deg,#5fe3ad,#23a06c);box-shadow:0 6px
 .rf.bluff{background:rgba(199,166,255,.12);color:#c7a6ff;border:1px solid rgba(160,120,255,.4)}
 .ll.k-heavy{border-color:rgba(255,178,74,.35)}
 @media (min-width:720px){.acts{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* ── Po kovos: kita kova vienu paspaudimu ── */
+.nextf{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:4px 0 10px}
+.nextf form{margin:0}
+.nf{width:100%;flex-direction:column;gap:2px;min-height:78px;border-radius:16px;white-space:normal;padding:10px 8px}
+.nf .nft{font-size:15px;font-weight:800}
+.nf .nfe{font-size:12.5px;font-weight:600;opacity:.92}
+.nf .nfc{font-size:11px;font-weight:700;background:rgba(0,0,0,.22);padding:1px 8px;border-radius:99px;margin-top:2px}
+.nf.again{background:linear-gradient(180deg,#6cb4ff,#2f74d0);box-shadow:0 6px 18px rgba(88,168,255,.3)}
+.nf.next{background:linear-gradient(180deg,#ff7a66,#d93a2d)}
+.nf:disabled{filter:grayscale(.8) brightness(.6);box-shadow:none}
+.nfr{text-align:center;margin:-4px 0 8px}
+.nfh{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.nfh a{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:5px 12px;color:var(--txt);font-weight:700}

@@ -550,7 +550,18 @@ function debugHtml(ai) {
   return `<h2>AI debug (ėjimas #${ai.turn})</h2><div class="card"><table><tr><th>veiksmas</th><th>balas</th><th>P(žaid.)</th><th>termai</th></tr>${rows}</table></div>`;
 }
 
-export function battlePage({ p, battle, consumables, flash, debug }) {
+function nextFightsHtml(p, next) {
+  if (!next?.length) return '';
+  const hpLow = next.some((o) => o.disabled && /HP/.test(o.reason ?? ''));
+  return `<div class="nextf">${next.map((o) => `<form method="post" action="/l/${esc(o.loc)}/do"><input type="hidden" name="key" value="${esc(o.key)}">
+      <button class="nf ${o.kind}" ${o.disabled ? 'disabled' : ''}><span class="nft">${o.kind === 'next' ? '⏭' : '🔁'} ${esc(o.title)}</span>
+      <span class="nfe">${esc(o.enemy ? o.enemy.name : o.label)}</span>
+      <span class="nfc">${o.cost?.ap ? `⚡ ${o.cost.ap} AP` : 'be AP'}${o.cost?.cash ? ` · $${o.cost.cash}` : ''}${o.chance != null ? ` · ~${pct(o.chance)}` : ''}</span></button></form>`).join('')}</div>
+    ${next.filter((o) => o.disabled && o.reason).slice(0, 1).map((o) => `<div class="reason nfr">${esc(o.reason)}</div>`).join('')}
+    ${hpLow ? `<div class="nfh"><a href="/l/nelegali-klinika">💉 Klinika</a><a href="/life">🍢 Kasdienybė</a><span class="mute">HP +${p.hpRegen} kas 2 min.</span></div>` : ''}`;
+}
+
+export function battlePage({ p, battle, consumables, flash, debug, next = [] }) {
   const arena = getLocation(battle.meta.arena ?? '') ?? null;
   const crumbs = arena ? [...breadcrumb(arena.id), { label: 'Kova', href: '/battle' }] : [{ label: 'Miestas', href: '/map' }, { label: 'Kova', href: '/battle' }];
   const active = battle.status === 'active';
@@ -561,7 +572,8 @@ export function battlePage({ p, battle, consumables, flash, debug }) {
   const status = { won: ['win', '🏆', 'PERGALĖ'], lost: ['lose', '💀', 'PRALAIMĖJIMAS'], draw: ['draw', '🤝', 'LYGIOSIOS'] }[battle.status];
   const result = !active ? `<div class="result ${status[0]}"><div class="ric">${status[1]}</div><div class="rtt">${status[2]}</div>
       ${battle.rewards?.length ? rewardChips(battle.rewards) : ''}<div class="rtx">${esc(battle.result ?? '')}</div>
-      <div class="ractions">${p.velvet_stage ? '<a class="btn" href="/l/velvet">Kita Velvet kova →</a>' : ''}
+      ${nextFightsHtml(p, next)}
+      <div class="ractions">
       ${battle.meta.mode === 'territory' ? `<a class="btn" href="/t/${esc(battle.meta.territoryId)}">Į teritoriją →</a>` : ''}
       ${battle.meta.mode === 'heist' ? `<a class="btn" href="/h/${esc(battle.meta.heistId)}">${battle.status === 'won' ? 'Tęsti apiplėšimą →' : 'Į apiplėšimo planą'}</a>` : ''}
       ${arena ? `<a class="btn" href="/l/${arena.id}">Atgal į ${esc(arena.name)}</a>` : ''}<a class="btn ghost" href="/map">Žemėlapis</a></div></div>` : '';

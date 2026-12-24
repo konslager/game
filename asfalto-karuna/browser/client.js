@@ -128,7 +128,8 @@ function view(route) {
     case 'battle': {
       const row = game.activeBattleRow(userId) ?? game.lastBattleRow(userId);
       if (!row) { flash = { e: 'Kovos nėra – išsirink priešą.' }; return view('/fights'); }
-      return V.battlePage({ p, battle: JSON.parse(row.state), consumables: game.consumablesOf(userId), flash, debug: !!p.debug });
+      const battle = JSON.parse(row.state);
+      return V.battlePage({ p, battle, consumables: game.consumablesOf(userId), flash, debug: !!p.debug, next: game.nextFights(p, battle) });
     }
     default:
       return notFound(p, 'Tokio puslapio nėra');
